@@ -203,6 +203,70 @@ export interface LeagueRoundsListResponse {
   total_count: number;
 }
 
+/** One side of a knockout tie. */
+export interface BracketTeamResponse {
+  team_id: number;
+  name: string;
+  shortcut: string | null;
+}
+
+/**
+ * One match on a tie card.
+ * Extra-time fields are the full score after extra time, not the added goals.
+ */
+export interface BracketMatchResponse {
+  match_id: number;
+  game_date: string | null;
+  home_team_id: number;
+  away_team_id: number;
+  home_goals: number | null;
+  away_goals: number | null;
+  home_extra_time_goals: number | null;
+  away_extra_time_goals: number | null;
+  home_penalty_goals: number | null;
+  away_penalty_goals: number | null;
+  is_played: boolean;
+  decided_by: string | null;
+}
+
+/** One pair, bye, or opponent that is not drawn yet. */
+export interface BracketTieResponse {
+  tie_id: string;
+  teams: BracketTeamResponse[];
+  is_bye: boolean;
+  pending_opponent_label: string | null;
+  seed_position: number | null;
+  advanced_team_id: number | null;
+  on_champion_path: boolean;
+  feeder_tie_ids: string[];
+  aggregate: number[] | null;
+  series_wins: number[] | null;
+  matches: BracketMatchResponse[];
+}
+
+/** One phase column. The earliest phase is first. */
+export interface BracketColumnResponse {
+  depth: number;
+  stage_label: string;
+  ties: BracketTieResponse[];
+}
+
+/** One drawn bracket, cup or relegation. */
+export interface KnockoutBracketResponse {
+  bracket_id: string;
+  title: string;
+  columns: BracketColumnResponse[];
+  third_place: BracketTieResponse | null;
+}
+
+/** Response model for GET /leagues/{league_id}/bracket. */
+export interface LeagueBracketResponse {
+  league_id: number;
+  season_id: number;
+  consumed_round_numbers: number[];
+  brackets: KnockoutBracketResponse[];
+}
+
 export interface LeagueStandingsResponse {
   league_id: number;
   season_id: number;
