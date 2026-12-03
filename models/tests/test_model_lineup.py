@@ -25,6 +25,8 @@ PREDICTION_CONFIGS = REPO_ROOT / "models" / "configs" / "prediction"
 RESULT_CONFIG = PREDICTION_CONFIGS / "football_result_v2.json"
 BTTS_CONFIG = PREDICTION_CONFIGS / "football_btts_v2.json"
 GOALS_CONFIG = PREDICTION_CONFIGS / "football_goals_poisson_v1.json"
+RESULT_V3_CONFIG = PREDICTION_CONFIGS / "football_result_v3.json"
+BTTS_V3_CONFIG = PREDICTION_CONFIGS / "football_btts_v3.json"
 PLAYED_BETTER_CONFIG = (
     PREDICTION_CONFIGS / "football_played_better_v1.json")
 
@@ -61,7 +63,9 @@ def test_load_model_registry_resolves_production_configs() -> None:
     assert loaded == {
         "FOOTBALL_RESULT_V2": RESULT_CONFIG.resolve(),
         "FOOTBALL_BTTS_V2": BTTS_CONFIG.resolve(),
-        "FOOTBALL_GOALS_POISSON_V1": GOALS_CONFIG.resolve()}
+        "FOOTBALL_GOALS_POISSON_V1": GOALS_CONFIG.resolve(),
+        "FOOTBALL_RESULT_V3": RESULT_V3_CONFIG.resolve(),
+        "FOOTBALL_BTTS_V3": BTTS_V3_CONFIG.resolve()}
     assert DEFAULT_REGISTRY_PATH.is_file()
 
 
