@@ -13,12 +13,16 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pandas as pd
 
+from models.pipeline.core.config import FootballContextParams
 from models.pipeline.core.config import FutureEventsRunConfig
 from models.pipeline.core.config import MatchupInput
 from models.pipeline.core.config import SequenceBatch
 from models.pipeline.core.registry import register_feature_builder
 from models.pipeline.data.match_history_repository import fetch_finished_matches
 from models.pipeline.data.match_history_repository import fetch_league_context
+from models.pipeline.features.football_context import FootballContextState
+from models.pipeline.features.football_context import build_context_state
+from models.pipeline.features.football_context import context_match_from_row
 from models.pipeline.features.matchup_features import STATIC_FEATURE_COLUMNS
 from models.pipeline.features.matchup_features import build_matchup_static
 from models.pipeline.features.ratings import compute_ratings_timeline
@@ -160,6 +164,20 @@ def _numeric_value(row: pd.Series, column: str, default: float = np.nan) -> floa
     return float(numeric) if pd.notna(numeric) else float(default)
 
 
+def _xg_or_goals(xg: float, goals: float) -> float:
+    """Use positive finite xG, otherwise the goal count."""
+    if np.isfinite(xg) and xg > 0.0:
+        return xg
+    return goals
+
+
+def _xg_available(xg_for: float, xg_against: float) -> float:
+    """Return 1 when both xG values are positive, otherwise 0."""
+    if xg_for > 0.0 and xg_against > 0.0:
+        return 1.0
+    return 0.0
+
+
 def _perspective_row(row: pd.Series, team_id: int) -> dict[str, float]:
     is_home = int(row["home_team"]) == team_id
     own = "home" if is_home else "away"
@@ -167,6 +185,9 @@ def _perspective_row(row: pd.Series, team_id: int) -> dict[str, float]:
     goals_for = _numeric_value(row, f"{own}_team_goals", 0.0)
     goals_against = _numeric_value(row, f"{opponent}_team_goals", 0.0)
     won, drawn, lost = _team_result(str(row["result"]), is_home)
+    xg_for = _numeric_value(row, f"{own}_team_xg")
+    xg_against = _numeric_value(row, f"{opponent}_team_xg")
+    # Zero xG w bazie oznacza brak pomiaru, a nie zero okazji.
     values = {
         "won": won,
         "drawn": drawn,
@@ -174,8 +195,13 @@ def _perspective_row(row: pd.Series, team_id: int) -> dict[str, float]:
         "result_points": won * 3.0 + drawn,
         "goals_for": goals_for,
         "goals_against": goals_against,
-        "xg_for": _numeric_value(row, f"{own}_team_xg"),
-        "xg_against": _numeric_value(row, f"{opponent}_team_xg"),
+        "clean_sheet": float(goals_against == 0),
+        "failed_to_score": float(goals_for == 0),
+        "xg_for": xg_for,
+        "xg_against": xg_against,
+        "xg_for_masked": _xg_or_goals(xg_for, goals_for),
+        "xg_against_masked": _xg_or_goals(xg_against, goals_against),
+        "xg_available": _xg_available(xg_for, xg_against),
         "shots_for": _numeric_value(row, f"{own}_team_sc"),
         "shots_against": _numeric_value(row, f"{opponent}_team_sc"),
         "shots_on_goal_for": _numeric_value(row, f"{own}_team_sog"),
@@ -183,6 +209,8 @@ def _perspective_row(row: pd.Series, team_id: int) -> dict[str, float]:
             row, f"{opponent}_team_sog"),
         "possession_for": _numeric_value(row, f"{own}_team_bp"),
         "elo": _numeric_value(row, f"{own}_elo", 1500.0),
+        "opponent_elo_before": _numeric_value(
+            row, f"{opponent}_elo", 1500.0),
         "gap_att": _numeric_value(row, f"{own}_gap_att", 1.0),
         "gap_def": _numeric_value(row, f"{own}_gap_def", 1.0),
         "is_home": float(is_home),
@@ -278,7 +306,8 @@ def _training_static(
         row: pd.Series,
         history: _TrainingHistory,
         league_tier: int | None,
-        feature_cols: list[str]) -> np.ndarray:
+        feature_cols: list[str],
+        context_values: dict[str, float] | None = None) -> np.ndarray:
     home_id = int(row["home_team"])
     away_id = int(row["away_team"])
     match_date = pd.Timestamp(row["game_date"])
@@ -288,6 +317,7 @@ def _training_static(
         "elo_home": home["elo"],
         "elo_away": away["elo"],
         "elo_diff": home["elo"] - away["elo"],
+        "abs_elo_diff": abs(home["elo"] - away["elo"]),
         "home_att": home["att"],
         "home_def": home["def"],
         "away_att": away["att"],
@@ -309,6 +339,9 @@ def _training_static(
         "league_tier": float(league_tier or 0)
     })
     _add_static_aliases(values)
+    # None zostawia wektor V2, bez podmiany elo i średnich ligi.
+    if context_values is not None:
+        values.update(context_values)
     missing = set(feature_cols).difference(values)
     if missing:
         raise KeyError(f"Unknown static features: {sorted(missing)}")
@@ -448,6 +481,69 @@ def _timeline_for_matchup(
     return timeline.loc[dates < pd.Timestamp(matchup.as_of_date)].copy()
 
 
+def _calendar_day(value: date | datetime) -> date:
+    """Return the calendar day of a kickoff timestamp."""
+    if isinstance(value, datetime):
+        return value.date()
+    return value
+
+
+def context_state_for(
+        context: SharedHistoryContext | None,
+        timeline: pd.DataFrame,
+        as_of: date | datetime,
+        params: FootballContextParams) -> FootballContextState:
+    """Return context state for one day, reusing the shared cache."""
+    if context is None:
+        return build_context_state(timeline, _calendar_day(as_of), params)
+    # Ten sam dzień i te same parametry dają ten sam stan.
+    key = (_calendar_day(as_of), params.model_dump_json())
+    cached = context.context_states.get(key)
+    if cached is not None:
+        return cached
+    state = build_context_state(timeline, key[0], params)
+    context.context_states[key] = state
+    return state
+
+
+def _sample_context_values(
+        state: FootballContextState | None,
+        row: pd.Series) -> dict[str, float] | None:
+    """Return context features visible before this row's kickoff."""
+    if state is None:
+        return None
+    return state.static_features(
+        int(row["home_team"]),
+        int(row["away_team"]),
+        int(row["league"]),
+        int(row["season"]),
+        pd.Timestamp(row["game_date"]))
+
+
+def _matchup_context_values(
+        matchup: MatchupInput,
+        config: FutureEventsRunConfig,
+        context: SharedHistoryContext | None,
+        timeline: pd.DataFrame,
+        league_id: int) -> dict[str, float] | None:
+    """Return context features when the config asks for them."""
+    params = config.context_params
+    if params is None:
+        return None
+    # Sezon jest na parze. Stan nie zgaduje go z ostatniego meczu ligi.
+    if matchup.season_id is None:
+        raise ValueError(
+            "season_id is required when context_params is set")
+    state = context_state_for(
+        context, timeline, matchup.as_of_date, params)
+    return state.static_features(
+        matchup.home_team_id,
+        matchup.away_team_id,
+        league_id,
+        matchup.season_id,
+        pd.Timestamp(matchup.as_of_date))
+
+
 @register_feature_builder("FutureEventsFeatureBuilder")
 class FutureEventsFeatureBuilder:
     """Build dual sequences, static features, labels, and sample dates."""
@@ -472,6 +568,9 @@ class FutureEventsFeatureBuilder:
         dates: list[pd.Timestamp] = []
         identity: list[tuple[int, int, int, int, int]] = []
         history = _TrainingHistory(config.window_size)
+        context_state = None
+        if config.context_params is not None:
+            context_state = FootballContextState(config.context_params)
         sequence_columns = (
             config.sequence_feature_columns or DEFAULT_SEQUENCE_FEATURES)
         static_columns = (
@@ -488,7 +587,8 @@ class FutureEventsFeatureBuilder:
                     row,
                     history,
                     league_tiers.get(int(row["league"])),
-                    static_columns)
+                    static_columns,
+                    _sample_context_values(context_state, row))
                 home_sequences.append(home)
                 away_sequences.append(away)
                 static_rows.append(static)
@@ -497,19 +597,23 @@ class FutureEventsFeatureBuilder:
                 identity.append(_sample_identity(row))
             for _, row in date_rows.iterrows():
                 history.commit(row)
+                if context_state is not None:
+                    context_state.commit(context_match_from_row(row))
         if not labels:
             raise ValueError("No matches have enough history for sequences")
         # Identyfikatory i gole w tej samej kolejności co labels.
         identity_columns = np.asarray(identity, dtype=np.int64)
+        league_ids = identity_columns[:, 1]
         return {
             "batch": SequenceBatch(
                 X_home=np.stack(home_sequences),
                 X_away=np.stack(away_sequences),
-                X_static=np.stack(static_rows)),
+                X_static=np.stack(static_rows),
+                league_ids=league_ids),
             "labels": np.asarray(labels),
             "dates": np.asarray(dates, dtype="datetime64[ns]"),
             "match_ids": identity_columns[:, 0],
-            "league_ids": identity_columns[:, 1],
+            "league_ids": league_ids,
             "season_ids": identity_columns[:, 2],
             "home_goals": identity_columns[:, 3],
             "away_goals": identity_columns[:, 4]
@@ -548,11 +652,14 @@ class FutureEventsFeatureBuilder:
             timeline,
             _matchup_league_tier(
                 config.sport_id, league_id, context),
-            config.static_feature_columns)
+            config.static_feature_columns,
+            _matchup_context_values(
+                matchup, config, context, timeline, league_id))
         return SequenceBatch(
             X_home=home[np.newaxis, ...],
             X_away=away[np.newaxis, ...],
-            X_static=static[np.newaxis, ...])
+            X_static=static[np.newaxis, ...],
+            league_ids=np.asarray([league_id], dtype=np.int64))
 
     def build_prediction_batch(
             self,
