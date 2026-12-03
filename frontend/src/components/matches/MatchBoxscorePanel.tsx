@@ -1,6 +1,24 @@
 "use client";
 
 import { useMemo, useState } from "react";
+
+import {
+  filterBoxscoreByTeam,
+  footballBoxscoreSortValue,
+  GOALKEEPER_COLUMNS,
+  OUTFIELD_COLUMNS,
+  positiveCountingClass,
+  splitFootballBoxscore,
+  type FootballBoxscoreColumn,
+  type FootballBoxscoreTab,
+  type FootballGoalkeeperSortKey,
+  type FootballOutfieldSortKey,
+} from "@/components/matches/footballBoxscoreModel";
+import {
+  nextBoxscoreSort,
+  sortBoxscoreRows,
+  type BoxscoreSortState,
+} from "@/components/matches/hockeyBoxscoreSort";
 import type { MatchPlayerStat } from "@/types/api";
 
 interface MatchBoxscorePanelProps {
@@ -11,86 +29,34 @@ interface MatchBoxscorePanelProps {
   players: MatchPlayerStat[];
 }
 
-type BoxscoreTab = "all" | "home" | "away";
+type SortKey = FootballGoalkeeperSortKey | FootballOutfieldSortKey;
 
-interface HighlightStat {
-  key: keyof MatchPlayerStat;
-  label: string;
-  accent?: boolean;
-}
-
-const HIGHLIGHT_STATS: HighlightStat[] = [
-  { key: "goals", label: "G", accent: true },
-  { key: "assists", label: "A", accent: true },
-  { key: "shots", label: "Shots" },
-  { key: "shots_on_target", label: "SoT" },
-  { key: "passes", label: "Passes" },
-  { key: "tackles", label: "Tackles" },
-  { key: "yellow_cards", label: "Yellow Cards" },
-  { key: "red_cards", label: "Red Cards" },
-];
-
-function formatStatValue(value: number | null | undefined): string {
+function formatValue(value: number | string | null | undefined): string {
   if (value === null || value === undefined) {
     return "—";
   }
   return String(value);
 }
 
-function hasMeaningfulStats(player: MatchPlayerStat): boolean {
-  return HIGHLIGHT_STATS.some((stat) => {
-    const value = player[stat.key];
-    return typeof value === "number" && value > 0;
-  });
+function textClass(kind: FootballBoxscoreColumn<SortKey>["kind"]): string {
+  if (kind === "player") {
+    return "font-medium text-text";
+  }
+  if (kind === "team") {
+    return "text-muted";
+  }
+  return "text-text";
 }
 
-function PlayerCard({ player }: { player: MatchPlayerStat }) {
-  const visibleStats = HIGHLIGHT_STATS.filter((stat) => {
-    const value = player[stat.key];
-    return value !== null && value !== undefined;
-  });
-
-  return (
-    <article className="rounded-xl border border-border bg-surface p-4 transition hover:border-accent/30">
-      <div className="mb-3 flex items-start justify-between gap-3">
-        <div>
-          <h4 className="font-semibold text-text">{player.player_name}</h4>
-          <p className="text-xs text-subtle">{player.team_name}</p>
-        </div>
-        <div className="flex gap-2">
-          {typeof player.goals === "number" && player.goals > 0 ? (
-            <span className="rounded-full bg-success-bg px-2 py-1 text-xs font-semibold text-success">
-              {player.goals} G
-            </span>
-          ) : null}
-          {typeof player.assists === "number" && player.assists > 0 ? (
-            <span className="rounded-full bg-accent-soft px-2 py-1 text-xs font-semibold text-accent-text">
-              {player.assists} A
-            </span>
-          ) : null}
-        </div>
-      </div>
-
-      <div className="grid grid-cols-4 gap-2 sm:grid-cols-8">
-        {visibleStats.map((stat) => {
-          const value = player[stat.key];
-          return (
-            <div
-              key={stat.key}
-              className="rounded-lg bg-surface-muted px-2 py-2 text-center"
-            >
-              <div className="text-sm font-bold text-text">
-                {formatStatValue(typeof value === "number" ? value : null)}
-              </div>
-              <div className="text-[10px] uppercase tracking-wide text-subtle">
-                {stat.label}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </article>
-  );
+function emptyCopy(tab: FootballBoxscoreTab, goalkeepers: boolean): string {
+  if (tab !== "all") {
+    return goalkeepers
+      ? "Brak statystyk bramkarzy dla wybranej drużyny."
+      : "Brak statystyk zawodników dla wybranej drużyny.";
+  }
+  return goalkeepers
+    ? "Brak statystyk bramkarzy dla tego meczu."
+    : "Brak statystyk zawodników z pola dla tego meczu.";
 }
 
 export function MatchBoxscorePanel({
@@ -100,27 +66,23 @@ export function MatchBoxscorePanel({
   awayTeamName,
   players,
 }: MatchBoxscorePanelProps) {
-  const [activeTab, setActiveTab] = useState<BoxscoreTab>("all");
-
-  const filteredPlayers = useMemo(() => {
-    const meaningful = players.filter(hasMeaningfulStats);
-    if (activeTab === "home") {
-      return meaningful.filter((player) => player.team_id === homeTeamId);
-    }
-    if (activeTab === "away") {
-      return meaningful.filter((player) => player.team_id === awayTeamId);
-    }
-    return meaningful;
-  }, [activeTab, awayTeamId, homeTeamId, players]);
-
-  const tabs: { id: BoxscoreTab; label: string }[] = [
+  const [activeTab, setActiveTab] = useState<FootballBoxscoreTab>("all");
+  const visible = useMemo(
+    () => filterBoxscoreByTeam(players, activeTab, homeTeamId, awayTeamId),
+    [activeTab, awayTeamId, homeTeamId, players],
+  );
+  const { goalkeepers, outfield } = useMemo(
+    () => splitFootballBoxscore(visible),
+    [visible],
+  );
+  const tabs: { id: FootballBoxscoreTab; label: string }[] = [
     { id: "all", label: "Wszyscy" },
     { id: "home", label: homeTeamName },
     { id: "away", label: awayTeamName },
   ];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <div className="flex flex-wrap gap-2">
         {tabs.map((tab) => {
           const isActive = tab.id === activeTab;
@@ -141,17 +103,143 @@ export function MatchBoxscorePanel({
         })}
       </div>
 
-      {filteredPlayers.length === 0 ? (
-        <p className="text-sm text-muted">
-          Brak statystyk zawodników dla wybranej drużyny.
-        </p>
-      ) : (
-        <div className="grid gap-3 lg:grid-cols-2">
-          {filteredPlayers.map((player) => (
-            <PlayerCard key={`${player.player_id}-${player.team_id}`} player={player} />
-          ))}
-        </div>
-      )}
+      <section className="space-y-3">
+        <h3 className="text-lg font-semibold text-text">Bramkarze</h3>
+        <SortableBoxscoreTable
+          rows={goalkeepers}
+          columns={GOALKEEPER_COLUMNS}
+          emptyMessage={emptyCopy(activeTab, true)}
+        />
+      </section>
+
+      <section className="space-y-3">
+        <h3 className="text-lg font-semibold text-text">Zawodnicy</h3>
+        <SortableBoxscoreTable
+          rows={outfield}
+          columns={OUTFIELD_COLUMNS}
+          emptyMessage={emptyCopy(activeTab, false)}
+        />
+      </section>
     </div>
   );
+}
+
+function SortableBoxscoreTable<Key extends SortKey>({
+  rows,
+  columns,
+  emptyMessage,
+}: {
+  rows: MatchPlayerStat[];
+  columns: readonly FootballBoxscoreColumn<Key>[];
+  emptyMessage: string;
+}) {
+  const [sort, setSort] = useState<BoxscoreSortState<Key> | null>(null);
+  if (rows.length === 0) {
+    return <p className="text-sm text-muted">{emptyMessage}</p>;
+  }
+
+  const ordered = sort === null ? rows : sortBoxscoreRows(rows, sort, footballBoxscoreSortValue);
+
+  return (
+    <div className="overflow-x-auto rounded-xl border border-border">
+      <table className="min-w-full text-sm">
+        <thead className="bg-surface text-left text-muted">
+          <tr>
+            <th className="px-3 py-2 font-medium">#</th>
+            {columns.map((column) => (
+              <SortableHeader
+                key={column.key}
+                column={column}
+                sort={sort}
+                onSort={(key) => setSort((current) => nextBoxscoreSort(current, key))}
+              />
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {ordered.map((row, index) => (
+            <tr
+              key={`${row.player_id}-${row.team_id}`}
+              className="border-t border-border hover:bg-surface-muted/50"
+            >
+              <td className="px-3 py-2 text-subtle">{index + 1}</td>
+              {columns.map((column) => (
+                <td
+                  key={column.key}
+                  className={`px-3 py-2 ${column.align === "center" ? "text-center" : ""} ${
+                    cellTone(column, row) ?? textClass(column.kind)
+                  }`}
+                >
+                  {formatValue(row[column.key])}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function cellTone<Key extends SortKey>(
+  column: FootballBoxscoreColumn<Key>,
+  row: MatchPlayerStat,
+): string | undefined {
+  if (!column.highlightPositive) {
+    return undefined;
+  }
+  const value = row[column.key];
+  return typeof value === "number" ? positiveCountingClass(value) : undefined;
+}
+
+function SortableHeader<Key extends SortKey>({
+  column,
+  sort,
+  onSort,
+}: {
+  column: FootballBoxscoreColumn<Key>;
+  sort: BoxscoreSortState<Key> | null;
+  onSort: (key: Key) => void;
+}) {
+  const isActive = sort !== null && sort.key === column.key;
+  const indicator = !isActive || sort === null ? "" : sort.direction === "asc" ? "↑" : "↓";
+  const justify = column.align === "center" ? "justify-center" : "";
+
+  return (
+    <th
+      aria-sort={ariaSort(sort, column.key)}
+      className={`px-3 py-2 font-medium ${column.align === "center" ? "text-center" : "text-left"}`}
+    >
+      <button
+        type="button"
+        title={column.title}
+        onClick={() => onSort(column.key)}
+        className={[
+          "inline-flex items-center gap-1 whitespace-nowrap rounded px-1 py-0.5",
+          "hover:text-text",
+          isActive ? "text-text" : "text-muted",
+          justify,
+        ]
+          .filter(Boolean)
+          .join(" ")}
+      >
+        <span>{column.label}</span>
+        {indicator ? (
+          <span aria-hidden="true" className="text-accent-text">
+            {indicator}
+          </span>
+        ) : null}
+      </button>
+    </th>
+  );
+}
+
+function ariaSort<Key extends string>(
+  sort: BoxscoreSortState<Key> | null,
+  key: Key,
+): "ascending" | "descending" | "none" {
+  if (sort === null || sort.key !== key) {
+    return "none";
+  }
+  return sort.direction === "asc" ? "ascending" : "descending";
 }
