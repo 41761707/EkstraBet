@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ExpandableSection } from "@/components/ExpandableSection";
+import { KnockoutBracket } from "@/components/leagues/KnockoutBracket";
 import { LeagueCharacteristicsSection } from "@/components/leagues/LeagueCharacteristicsSection";
 import { LeagueHeader } from "@/components/leagues/LeagueHeader";
 import { LeagueRatingProgressSection } from "@/components/leagues/LeagueRatingProgressSection";
@@ -14,6 +15,7 @@ import { StatusMessage } from "@/components/StatusMessage";
 import { ScopedPredictionStatsSection } from "@/components/stats/ScopedPredictionStatsSection";
 import {
   ApiError,
+  getLeagueBracket,
   getLeagueCharacteristics,
   getLeagueDetails,
   getLeagueMatches,
@@ -60,6 +62,15 @@ function pickSeasonId(
   }
 
   return seasons[0]?.season_id ?? null;
+}
+
+function roundsOutsideBracket(
+  rounds: LeagueRound[],
+  consumedRoundNumbers: readonly number[],
+): LeagueRound[] {
+  // Rundy narysowane na drabince nie zostają pigułkami.
+  const consumed = new Set(consumedRoundNumbers);
+  return rounds.filter((round) => !consumed.has(round.round_number));
 }
 
 function pickRoundNumber(
@@ -166,8 +177,15 @@ export default async function LeaguePage({
       );
     }
 
-    const roundsResponse = await getLeagueRounds(league.id, selectedSeasonId);
-    const selectedRound = pickRoundNumber(roundsResponse.rounds, roundParam);
+    const [roundsResponse, bracketResponse] = await Promise.all([
+      getLeagueRounds(league.id, selectedSeasonId),
+      getLeagueBracket(league.id, selectedSeasonId),
+    ]);
+    const visibleRounds = roundsOutsideBracket(
+      roundsResponse.rounds,
+      bracketResponse.consumed_round_numbers,
+    );
+    const selectedRound = pickRoundNumber(visibleRounds, roundParam);
 
     const [
       matchesResponse,
@@ -196,10 +214,7 @@ export default async function LeaguePage({
     const home = homeStandings.standings as TraditionalStandingRow[];
     const away = awayStandings.standings as TraditionalStandingRow[];
     const ouBtts = ouBttsStandings.standings as OuBttsStandingRow[];
-    const roundLabel = selectedRoundLabel(
-      roundsResponse.rounds,
-      selectedRound,
-    );
+    const roundLabel = selectedRoundLabel(visibleRounds, selectedRound);
     const selectedSeasonYears =
       league.seasons.find((season) => season.season_id === selectedSeasonId)
         ?.years ?? "";
@@ -245,49 +260,49 @@ export default async function LeaguePage({
           </div>
         </section>
 
-        <LeagueRoundSelector
-          leagueSlug={league.slug}
+        <KnockoutBracket
+          brackets={bracketResponse.brackets}
+          leagueId={league.id}
           seasonId={selectedSeasonId}
-          rounds={roundsResponse.rounds}
-          selectedRound={selectedRound ?? -1}
         />
 
+        {selectedRound !== null ? (
+          <LeagueRoundSelector
+            leagueSlug={league.slug}
+            seasonId={selectedSeasonId}
+            rounds={visibleRounds}
+            selectedRound={selectedRound}
+          />
+        ) : null}
+
         <div className="space-y-4">
-          <ExpandableSection
-            title={
-              selectedRound !== null
-                ? `Terminarz — kolejka ${roundLabel}`
-                : "Terminarz"
-            }
-            defaultOpen
-          >
-            <div className="space-y-4">
-              <p className="text-sm text-muted">
-                {matchesResponse.total_count} mecz
-                {matchesResponse.total_count === 1 ? "" : "ów"}
-              </p>
-              {selectedRound === null ? (
-                <StatusMessage
-                  variant="empty"
-                  title="Brak kolejek"
-                  message="Nie znaleziono kolejek dla wybranego sezonu."
-                />
-              ) : matchesResponse.matches.length === 0 ? (
-                <StatusMessage
-                  variant="empty"
-                  title="Brak meczów"
-                  message="W wybranej kolejce nie ma zaplanowanych meczów."
-                />
-              ) : (
-                <MatchList
-                  matches={matchesResponse.matches}
-                  seasonId={selectedSeasonId}
-                  leagueId={league.id}
-                  hideRoundColumn
-                />
-              )}
-            </div>
-          </ExpandableSection>
+          {selectedRound !== null ? (
+            <ExpandableSection
+              title={`Terminarz — kolejka ${roundLabel}`}
+              defaultOpen
+            >
+              <div className="space-y-4">
+                <p className="text-sm text-muted">
+                  {matchesResponse.total_count} mecz
+                  {matchesResponse.total_count === 1 ? "" : "ów"}
+                </p>
+                {matchesResponse.matches.length === 0 ? (
+                  <StatusMessage
+                    variant="empty"
+                    title="Brak meczów"
+                    message="W wybranej kolejce nie ma zaplanowanych meczów."
+                  />
+                ) : (
+                  <MatchList
+                    matches={matchesResponse.matches}
+                    seasonId={selectedSeasonId}
+                    leagueId={league.id}
+                    hideRoundColumn
+                  />
+                )}
+              </div>
+            </ExpandableSection>
+          ) : null}
 
           <ExpandableSection title="Tabele ligowe">
             <LeagueStandingsSection

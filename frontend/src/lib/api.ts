@@ -54,6 +54,7 @@ import type {
   LeagueCharacteristics,
   LeagueComparisonsResponse,
   LeagueMatchesListResponse,
+  LeagueBracketResponse,
   LeagueRoundsListResponse,
   LeaguesListResponse,
   LeagueStandingsResponse,
@@ -211,6 +212,15 @@ export async function getLeagueRounds(
   return fetchApi<LeagueRoundsListResponse>(
     `/leagues/${leagueId}/rounds/${seasonId}`,
   );
+}
+
+export async function getLeagueBracket(
+  leagueId: number,
+  seasonId: number,
+): Promise<LeagueBracketResponse> {
+  return fetchApi<LeagueBracketResponse>(`/leagues/${leagueId}/bracket`, {
+    season_id: seasonId,
+  });
 }
 
 export async function getLeagueCharacteristics(
