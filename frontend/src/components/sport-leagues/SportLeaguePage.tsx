@@ -2,6 +2,7 @@ import Link from "next/link";
 import { ExpandableSection } from "@/components/ExpandableSection";
 import { HockeyLeagueEventRankings } from "@/components/hockey/HockeyLeagueEventRankings";
 import { HockeyLeagueRatingBoard } from "@/components/hockey/HockeyLeagueRatingBoard";
+import { KnockoutBracket } from "@/components/leagues/KnockoutBracket";
 import { LeagueHeader } from "@/components/leagues/LeagueHeader";
 import { MatchList } from "@/components/MatchList";
 import { SportLeagueDateFilter } from "@/components/sport-leagues/SportLeagueDateFilter";
@@ -10,6 +11,7 @@ import { SportLeagueStatsSection } from "@/components/sport-leagues/SportLeagueS
 import { SportStandingsSection } from "@/components/sport-leagues/SportStandingsSection";
 import { StatusMessage } from "@/components/StatusMessage";
 import {
+  getLeagueBracket,
   getSportLeagueMatches,
   getSportLeagueStandings,
   getSportLeagueStats,
@@ -22,6 +24,8 @@ import {
 import {
   BASKETBALL_SPORT_ID,
   HOCKEY_SPORT_ID,
+  SPORT_PLAYOFFS_PHASE,
+  type LeagueBracketResponse,
   type LeagueDetails,
   type SportLeagueStatsResponse,
 } from "@/types/api";
@@ -81,17 +85,25 @@ export async function SportLeaguePage({
   const statCategories =
     sportId === HOCKEY_SPORT_ID ? hockeyCategories : basketballCategories;
 
+  // Sezon zasadniczy nie woła endpointu drabinki.
+  const bracketPromise: Promise<LeagueBracketResponse | null> =
+    filters.phase === SPORT_PLAYOFFS_PHASE
+      ? getLeagueBracket(league.id, filters.seasonId)
+      : Promise.resolve(null);
+
   const [
     matchesResponse,
     overallStandings,
     homeStandings,
     awayStandings,
+    bracketResponse,
     ...statsResponses
   ] = await Promise.all([
     getSportLeagueMatches(league.id, filters.seasonId, matchOptions),
     getSportLeagueStandings(league.id, filters.seasonId, "overall"),
     getSportLeagueStandings(league.id, filters.seasonId, "home"),
     getSportLeagueStandings(league.id, filters.seasonId, "away"),
+    bracketPromise,
     ...statCategories.map((category) =>
       getSportLeagueStats(
         league.id,
@@ -163,6 +175,14 @@ export async function SportLeaguePage({
       />
 
       <SportLeagueDateFilter leagueSlug={league.slug} filters={filters} />
+
+      {bracketResponse ? (
+        <KnockoutBracket
+          brackets={bracketResponse.brackets}
+          leagueId={league.id}
+          seasonId={filters.seasonId}
+        />
+      ) : null}
 
       <div className="space-y-4">
         <ExpandableSection
