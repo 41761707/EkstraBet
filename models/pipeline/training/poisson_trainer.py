@@ -57,6 +57,29 @@ def poisson_nll(y_true: Any, lambdas: Any) -> Any:
     return tf.reduce_sum(component, axis=-1)
 
 
+def _anchored_rates(
+        hidden: Any,
+        config: FutureEventsRunConfig) -> tuple[Any, Any]:
+    """Return lambdas anchored to a league log-rate input.
+
+    The deviation is tanh, then scaled by ``max_log_deviation``, so
+    each lambda stays within a fixed factor of the league average.
+    """
+    keras = _keras()
+    raw = keras.layers.Dense(2, name="deviation_raw")(hidden)
+    # tanh ogranicza odchylenie, zanim skala configu je rozciągnie.
+    bounded = keras.layers.Activation(
+        "tanh", name="deviation_tanh")(raw)
+    log_deviation = keras.layers.Rescaling(
+        scale=config.max_log_deviation,
+        name="log_deviation")(bounded)
+    log_anchor = keras.Input(shape=(2,), name="log_anchor")
+    combined = keras.layers.Add()([log_deviation, log_anchor])
+    rates = keras.layers.Activation(
+        "exponential", name="lambdas")(combined)
+    return rates, log_anchor
+
+
 def build_poisson_model(
         sequence_shape: tuple[int, int],
         static_features: int,
@@ -68,7 +91,8 @@ def build_poisson_model(
     When ``normalization_layer`` is set, both sequences pass through
     that one layer before the LSTMs. A positive ``league_embedding_dim``
     adds a ``league_index`` input and joins its embedding with the
-    branches before the hidden layer.
+    branches before the hidden layer. With ``goal_anchor``, lambdas
+    are the league anchor times a bounded deviation, not a softplus.
     """
     keras = _keras()
     home_input = keras.Input(shape=sequence_shape, name="home_sequence")
@@ -95,13 +119,17 @@ def build_poisson_model(
     merged = keras.layers.Concatenate()(branches)
     hidden = keras.layers.Dense(
         config.dense_units, activation="relu")(merged)
-    raw_rates = keras.layers.Dense(2, name="raw_lambdas")(hidden)
-    positive_rates = keras.layers.Activation(
-        "softplus", name="positive_lambdas")(raw_rates)
-    rates = keras.layers.Rescaling(
-        scale=1.0,
-        offset=POISSON_EPSILON,
-        name="lambdas")(positive_rates)
+    if config.goal_anchor:
+        rates, log_anchor = _anchored_rates(hidden, config)
+        inputs.append(log_anchor)
+    else:
+        raw_rates = keras.layers.Dense(2, name="raw_lambdas")(hidden)
+        positive_rates = keras.layers.Activation(
+            "softplus", name="positive_lambdas")(raw_rates)
+        rates = keras.layers.Rescaling(
+            scale=1.0,
+            offset=POISSON_EPSILON,
+            name="lambdas")(positive_rates)
     model = keras.Model(inputs=inputs, outputs=rates)
     model.compile(
         optimizer=keras.optimizers.Adam(config.learning_rate),
@@ -200,7 +228,8 @@ class PoissonTrainer(Trainer):
             val_batch.X_home,
             val_batch.X_away,
             scaler.transform(val_batch.X_static),
-            val_batch.league_ids)
+            val_batch.league_ids,
+            val_batch.log_anchor)
         model = artifacts.load_keras_model_artifact(config.artifact_dir)
         rates = np.asarray(model.predict(
             model_inputs(

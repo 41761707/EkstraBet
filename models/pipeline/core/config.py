@@ -191,6 +191,8 @@ class FutureEventsRunConfig(ModelRunConfig):
     calibration: Literal[
         "none", "temperature", "temperature_isotonic"] = "none"
     context_params: FootballContextParams | None = None
+    goal_anchor: bool = False
+    max_log_deviation: float = Field(default=1.5, gt=0.0)
 
     @model_validator(mode="after")
     def _validate_chrono_split(self) -> FutureEventsRunConfig:
@@ -231,6 +233,11 @@ class FutureEventsRunConfig(ModelRunConfig):
             raise ValueError(
                 "static feature columns containing '_ctx_' "
                 "require context_params")
+        if self.goal_anchor and self.task_type != "goals_poisson":
+            raise ValueError(
+                "goal_anchor requires task_type='goals_poisson'")
+        if self.goal_anchor and self.context_params is None:
+            raise ValueError("goal_anchor requires context_params")
         return self
 
 
@@ -265,12 +272,14 @@ class MatchupInput(BaseModel):
 
 @dataclass(frozen=True)
 class SequenceBatch:
-    """Dual team sequences and static matchup features."""
+    """Dual team sequences, static features and an optional log-anchor."""
 
     X_home: np.ndarray
     X_away: np.ndarray
     X_static: np.ndarray
     league_ids: np.ndarray | None = None
+    # Log średniej ligowej gospodarza i gościa, obok statyk.
+    log_anchor: np.ndarray | None = None
 
     def __post_init__(self) -> None:
         if self.X_home.ndim != 3 or self.X_away.ndim != 3:
@@ -284,15 +293,23 @@ class SequenceBatch:
         }
         if len(batch_sizes) != 1:
             raise ValueError("All sequence batch inputs must have equal size")
-        if self.league_ids is None:
+        if self.league_ids is not None:
+            if not isinstance(self.league_ids, np.ndarray):
+                raise ValueError("league_ids must be a numpy array")
+            if self.league_ids.ndim != 1:
+                raise ValueError("league_ids must be one-dimensional")
+            if self.league_ids.shape[0] != self.X_home.shape[0]:
+                raise ValueError(
+                    "league_ids length must match the sequence batch size")
+        if self.log_anchor is None:
             return
-        if not isinstance(self.league_ids, np.ndarray):
-            raise ValueError("league_ids must be a numpy array")
-        if self.league_ids.ndim != 1:
-            raise ValueError("league_ids must be one-dimensional")
-        if self.league_ids.shape[0] != self.X_home.shape[0]:
+        if not isinstance(self.log_anchor, np.ndarray):
+            raise ValueError("log_anchor must be a numpy array")
+        if self.log_anchor.ndim != 2 or self.log_anchor.shape[1] != 2:
+            raise ValueError("log_anchor must have shape (n, 2)")
+        if self.log_anchor.shape[0] != self.X_home.shape[0]:
             raise ValueError(
-                "league_ids length must match the sequence batch size")
+                "log_anchor length must match the sequence batch size")
 
 
 @dataclass(frozen=True)

@@ -14,22 +14,28 @@ def model_inputs(
         batch: SequenceBatch,
         config: FutureEventsRunConfig,
         league_vocab: list[int] | None) -> list[np.ndarray]:
-    """Return home, away and static arrays, plus a league index.
+    """Return home, away and static arrays, plus optional extras.
 
-    The league index is appended only when ``league_embedding_dim``
-    is positive. A missing vocabulary or league-id column is an error
-    in that mode, so the embedding input cannot be dropped silently.
+    A league index is appended when ``league_embedding_dim`` is
+    positive. ``log_anchor`` is appended last when ``goal_anchor``
+    is set. A missing vocabulary, league-id column or anchor is an
+    error in that mode, so an input cannot be dropped silently.
     """
     inputs = [batch.X_home, batch.X_away, batch.X_static]
-    if config.league_embedding_dim <= 0:
+    if config.league_embedding_dim > 0:
+        if league_vocab is None:
+            raise ValueError(
+                "league_vocab is required when league_embedding_dim > 0")
+        if batch.league_ids is None:
+            raise ValueError(
+                "league_ids is required when league_embedding_dim > 0")
+        inputs.append(league_indexes(batch.league_ids, league_vocab))
+    if not config.goal_anchor:
         return inputs
-    if league_vocab is None:
+    if batch.log_anchor is None:
         raise ValueError(
-            "league_vocab is required when league_embedding_dim > 0")
-    if batch.league_ids is None:
-        raise ValueError(
-            "league_ids is required when league_embedding_dim > 0")
-    inputs.append(league_indexes(batch.league_ids, league_vocab))
+            "log_anchor is required when goal_anchor is true")
+    inputs.append(batch.log_anchor)
     return inputs
 
 
