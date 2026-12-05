@@ -17,6 +17,9 @@ import pytest
 from backend.betting_tax import BETTING_TAX_RATE
 from backend.config import REPO_ROOT
 from models.pipeline.core.cli import build_parser
+from models.pipeline.core.config import ChronoSplit
+from models.pipeline.core.config import FutureEventsRunConfig
+from models.pipeline.core.config import SequenceBatch
 from models.pipeline.core.model_lineup import LineupError
 from models.pipeline.core.model_lineup import build_lineup
 from models.pipeline.core.model_roles import MODEL_STATUS_CHALLENGER
@@ -26,12 +29,24 @@ from models.pipeline.core.model_roles import FamilyRole
 from models.pipeline.core.model_roles import ModelRoles
 from models.pipeline.evaluation import commands as command_module
 from models.pipeline.evaluation.candidates import FAMILY_BTTS
+from models.pipeline.evaluation.candidates import FAMILY_OVER_25
 from models.pipeline.evaluation.candidates import FAMILY_RESULT
 from models.pipeline.evaluation.candidates import CandidateOutput
 from models.pipeline.evaluation.candidates import EvaluationFrame
 from models.pipeline.evaluation.candidates import align_outputs
 from models.pipeline.evaluation.candidates import load_candidate_output
 from models.pipeline.evaluation.candidates import _families_from_task
+from models.pipeline.evaluation.candidates import _output_columns
+from models.pipeline.evaluation.candidates import _poisson_families
+from models.pipeline.evaluation.candidates import _predict_rows
+from models.pipeline.evaluation.candidates import _resolved_rule
+from models.pipeline.prediction.decision_rules import DrawBandRule
+from models.pipeline.prediction.dixon_coles import apply_dixon_coles
+from models.pipeline.prediction.score_matrix import btts_probability
+from models.pipeline.prediction.score_matrix import full_score_matrix
+from models.pipeline.prediction.score_matrix import goal_markets_from_matrix
+from models.pipeline.prediction.score_matrix import result_probabilities
+from models.pipeline.prediction.score_matrix import score_matrix_from_lambdas
 from models.pipeline.data.evaluation_repository import fetch_finished_results
 from models.pipeline.data.evaluation_repository import fetch_published_values
 from models.pipeline.data.evaluation_repository import fetch_shadow_values
@@ -45,6 +60,9 @@ from models.pipeline.evaluation.metrics import multiclass_log_loss
 
 
 _REPOSITORY = "models.pipeline.data.evaluation_repository"
+_GOALS_V1_CONFIG = (
+    REPO_ROOT / "models" / "configs" / "prediction"
+    / "football_goals_poisson_v1.json")
 
 
 def test_compare_models_rejects_spec_without_champion(tmp_path: Path) -> None:
@@ -82,7 +100,7 @@ def test_compare_models_rejects_family_the_config_does_not_produce(
         raise AssertionError("model should not be loaded")
 
     monkeypatch.setattr(command_module, "load_candidate_output", _fail)
-    with pytest.raises(ValueError, match="produces result"):
+    with pytest.raises(ValueError, match=r"produces \['result'\]"):
         run_compare_models(SimpleNamespace(spec=spec_path))
 
 
@@ -224,6 +242,8 @@ def test_compare_models_scores_btts_market_and_roi(
     assert candidate["leagues"][0]["league_name"] == "Alpha"
     assert candidate["segments"][0]["segment"] == "calendar_year"
     assert candidate["final_shares"]["yes"] == pytest.approx(0.5)
+    assert "goal_distribution" not in candidate
+    assert "exact_scores" not in candidate
     assert report["decisions"] == []
     assert report["recommended"] == {"btts": None}
 
@@ -282,6 +302,421 @@ def test_families_from_task_normalizes_classes_and_lambdas() -> None:
     assert goal_expected.tolist() == pytest.approx([2.0, 0.4])
     assert goals["over_25"].shape == (2,)
     assert np.all((goals["over_25"] >= 0.0) & (goals["over_25"] <= 1.0))
+
+
+def test_compare_models_reports_draw_class_metrics(
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    probabilities = np.array([
+        [0.2, 0.6, 0.2],
+        [0.7, 0.2, 0.1],
+        [0.4, 0.3, 0.3]])
+    output = _result_output(
+        "result_v2_champion",
+        "champion",
+        [1, 2, 3],
+        probabilities,
+        [(1, 1), (2, 0), (1, 1)])
+    spec_path = _write_spec(tmp_path, [
+        _candidate("result_v2_champion", "champion")])
+    _patch_sources(monkeypatch, {"result_v2_champion": output})
+    report = run_compare_models(SimpleNamespace(spec=spec_path))
+    candidate = report["families"]["result"]["candidates"][0]
+    draw = candidate["draw_class"]
+    assert draw["precision"] == pytest.approx(1.0)
+    assert draw["recall"] == pytest.approx(0.5)
+    assert draw["final_share"] == pytest.approx(1 / 3)
+    assert draw["final_share"] == pytest.approx(candidate["final_shares"]["d"])
+    assert draw["p_draw_deviation"] == pytest.approx(1.1 / 3 - 2 / 3)
+    balanced = draw["p_draw_segments"]["balanced"]
+    assert balanced["n"] == 1
+    assert balanced["mean_p_draw"] == pytest.approx(0.6)
+    assert balanced["actual_draw_rate"] == pytest.approx(1.0)
+    assert balanced["deviation"] == pytest.approx(-0.4)
+    one_sided = draw["p_draw_segments"]["one_sided"]
+    assert one_sided["n"] == 1
+    assert one_sided["mean_p_draw"] == pytest.approx(0.2)
+    assert one_sided["actual_draw_rate"] == pytest.approx(0.0)
+    assert one_sided["deviation"] == pytest.approx(0.2)
+
+
+def test_draw_class_uses_rule_finals_and_empty_segments(
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    probabilities = np.array([[0.8, 0.1, 0.1], [0.7, 0.2, 0.1]])
+    output = CandidateOutput(
+        label="result_v2_champion",
+        role="champion",
+        frame=_frame([1, 2], [(2, 0), (3, 1)], 1, 1),
+        families={FAMILY_RESULT: probabilities},
+        result_finals=np.array([1, 1]),
+        expected_goals=None)
+    spec_path = _write_spec(tmp_path, [
+        _candidate("result_v2_champion", "champion")])
+    _patch_sources(monkeypatch, {"result_v2_champion": output})
+    report = run_compare_models(SimpleNamespace(spec=spec_path))
+    draw = report["families"]["result"]["candidates"][0]["draw_class"]
+    assert draw["precision"] == pytest.approx(0.0)
+    assert draw["recall"] is None
+    assert draw["final_share"] == pytest.approx(1.0)
+    assert draw["p_draw_segments"]["balanced"]["n"] == 0
+    assert draw["p_draw_segments"]["balanced"]["mean_p_draw"] is None
+    assert draw["p_draw_segments"]["one_sided"]["n"] == 2
+
+
+def test_compare_models_reports_poisson_goal_distribution(
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    buckets = np.array([
+        [1, 0, 0, 0, 0, 0, 0],
+        [0, 0, 1, 0, 0, 0, 0],
+        [0, 0, 0, 0, 0, 0, 1]], dtype=float)
+    scores = np.array([[1.0, 0.0], [0.0, 1.0], [0.0, 0.0]])
+    output = CandidateOutput(
+        label="goals_v1",
+        role="champion",
+        frame=_frame([1, 2, 3], [(0, 0), (1, 1), (4, 3)], 1, 1),
+        families={FAMILY_OVER_25: np.array([0.2, 0.4, 0.8])},
+        result_finals=None,
+        expected_goals=np.array([0.0, 2.0, 7.0]),
+        goal_buckets=buckets,
+        exact_scores=scores)
+    row = _candidate("goals_v1", "champion", _GOALS_V1_CONFIG)
+    row["families"] = ["over_25"]
+    spec_path = _write_spec(tmp_path, [row])
+    _patch_sources(monkeypatch, {"goals_v1": output})
+    report = run_compare_models(SimpleNamespace(spec=spec_path))
+    candidate = report["families"]["over_25"]["candidates"][0]
+    by_goals = {
+        item["goals"]: item for item in candidate["goal_distribution"]}
+    assert by_goals["0"]["model"] == pytest.approx(1 / 3)
+    assert by_goals["0"]["actual"] == pytest.approx(1 / 3)
+    assert by_goals["2"]["actual"] == pytest.approx(1 / 3)
+    assert by_goals["6+"]["model"] == pytest.approx(1 / 3)
+    assert by_goals["6+"]["actual"] == pytest.approx(1 / 3)
+    assert by_goals["1"]["model"] == pytest.approx(0.0)
+    assert candidate["exact_scores"]["0:0"]["model"] == pytest.approx(1 / 3)
+    assert candidate["exact_scores"]["0:0"]["actual"] == pytest.approx(1 / 3)
+    assert candidate["exact_scores"]["1:1"]["model"] == pytest.approx(1 / 3)
+    assert candidate["exact_scores"]["1:1"]["actual"] == pytest.approx(1 / 3)
+
+
+def test_compare_models_accepts_derived_poisson_families(
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    config_path = _write_goals_config(tmp_path, derived=["result", "btts"])
+    row = _candidate("goals_v2", "champion", config_path)
+    row["families"] = ["result", "btts", "over_25"]
+    spec_path = _write_spec(tmp_path, [row])
+    _patch_sources(monkeypatch, {})
+
+    def _load(*_args: object, **_kwargs: object) -> CandidateOutput:
+        return _derived_output("goals_v2")
+
+    monkeypatch.setattr(command_module, "load_candidate_output", _load)
+    report = run_compare_models(SimpleNamespace(spec=spec_path))
+    assert set(report["families"]) == {"result", "btts", "over_25"}
+    result = report["families"]["result"]["candidates"][0]
+    totals = report["families"]["over_25"]["candidates"][0]
+    btts = report["families"]["btts"]["candidates"][0]
+    assert "draw_class" in result
+    assert "goal_distribution" in totals
+    assert "exact_scores" in totals
+    assert "goal_distribution" not in btts
+
+
+def test_compare_models_rejects_a_partial_poisson_family_list(
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    config_path = _write_goals_config(tmp_path, derived=["result", "btts"])
+    row = _candidate("goals_v2", "champion", config_path)
+    row["families"] = ["over_25"]
+    spec_path = _write_spec(tmp_path, [row])
+
+    def _fail(*_args: object, **_kwargs: object) -> CandidateOutput:
+        raise AssertionError("model should not be loaded")
+
+    monkeypatch.setattr(command_module, "load_candidate_output", _fail)
+    with pytest.raises(ValueError, match="produces"):
+        run_compare_models(SimpleNamespace(spec=spec_path))
+
+
+def test_compare_models_passes_the_spec_decision_rule(
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    config_path = _write_config(tmp_path, "result")
+    output = _result_output(
+        "result_v3",
+        "champion",
+        [1],
+        np.array([[0.5, 0.3, 0.2]]),
+        [(1, 0)])
+    seen: dict[str, object] = {}
+
+    def _load(*_args: object, **kwargs: object) -> CandidateOutput:
+        seen.clear()
+        seen.update(kwargs)
+        return output
+
+    _patch_sources(monkeypatch, {})
+    monkeypatch.setattr(command_module, "load_candidate_output", _load)
+    row = _candidate("result_v3", "champion", config_path)
+    row["decision_rule"] = {
+        "type": "draw_band",
+        "p_draw_min": 0.3,
+        "max_home_away_gap": 0.08}
+    spec_path = _write_spec(tmp_path, [row])
+    run_compare_models(SimpleNamespace(spec=spec_path))
+    rule = seen["decision_rule"]
+    assert isinstance(rule, DrawBandRule)
+    assert rule.p_draw_min == pytest.approx(0.3)
+    assert rule.max_home_away_gap == pytest.approx(0.08)
+    assert seen["override_decision_rule"] is True
+    row["decision_rule"] = None
+    spec_path = _write_spec(tmp_path, [row])
+    run_compare_models(SimpleNamespace(spec=spec_path))
+    assert seen["decision_rule"] is None
+    assert seen["override_decision_rule"] is True
+    del row["decision_rule"]
+    spec_path = _write_spec(tmp_path, [row])
+    run_compare_models(SimpleNamespace(spec=spec_path))
+    assert "decision_rule" not in seen
+
+
+def test_compare_models_rejects_an_invalid_decision_rule(
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    row = _candidate("result_v3", "champion")
+    row["decision_rule"] = {
+        "type": "draw_band",
+        "p_draw_min": 0.0,
+        "max_home_away_gap": 0.1}
+    spec_path = _write_spec(tmp_path, [row])
+
+    def _fail(*_args: object, **_kwargs: object) -> CandidateOutput:
+        raise AssertionError("model should not be loaded")
+
+    monkeypatch.setattr(command_module, "load_candidate_output", _fail)
+    with pytest.raises(ValueError, match="decision_rule"):
+        run_compare_models(SimpleNamespace(spec=spec_path))
+
+
+def test_output_columns_apply_the_draw_rule_to_result(
+        tmp_path: Path) -> None:
+    config = _result_run_config(tmp_path)
+    values = np.array([[0.4, 0.4, 0.2], [0.8, 0.15, 0.05]])
+    _families, finals, expected, buckets, scores = _output_columns(
+        config, values, "demo", None)
+    assert finals is not None
+    assert finals.tolist() == [0, 0]
+    assert expected is None
+    assert buckets is None
+    assert scores is None
+    rule = DrawBandRule(p_draw_min=0.01, max_home_away_gap=0.99)
+    _families, forced, *_rest = _output_columns(
+        config, values, "demo", rule)
+    assert forced is not None
+    assert forced.tolist() == [1, 1]
+
+
+def test_resolved_rule_uses_the_spec_when_it_overrides(
+        tmp_path: Path) -> None:
+    config_rule = DrawBandRule(p_draw_min=0.2, max_home_away_gap=0.1)
+    spec_rule = DrawBandRule(p_draw_min=0.3, max_home_away_gap=0.2)
+    config = _goals_run_config(tmp_path, derived=["result"]).model_copy(
+        update={"decision_rule": config_rule})
+    assert _resolved_rule(config, spec_rule, True, "goals") == spec_rule
+    assert _resolved_rule(config, None, True, "goals") is None
+    kept = _resolved_rule(config, spec_rule, False, "goals")
+    assert kept == config_rule
+
+
+def test_load_candidate_output_rejects_a_rule_without_result(
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    config_path = _write_config(tmp_path, "btts")
+
+    def _fail(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("database should not be opened")
+
+    monkeypatch.setattr(
+        "models.pipeline.evaluation.candidates.fetch_finished_matches",
+        _fail)
+    with pytest.raises(ValueError, match="result family"):
+        load_candidate_output(
+            "btts_model",
+            "champion",
+            config_path,
+            date(2026, 9, 1),
+            date(2026, 11, 10),
+            decision_rule=DrawBandRule(
+                p_draw_min=0.3, max_home_away_gap=0.1),
+            override_decision_rule=True)
+
+
+def test_poisson_families_keep_the_independent_over_market(
+        tmp_path: Path) -> None:
+    rates = np.array([[1.1, 0.7], [0.0, 1.5]])
+    config = _goals_run_config(tmp_path)
+    old, old_finals, old_expected = _families_from_task(
+        "goals_poisson", rates, config.max_goals, "goals")
+    families, finals, expected, buckets, scores = _poisson_families(
+        config, rates, "goals", None)
+    assert old_expected is not None
+    np.testing.assert_allclose(families[FAMILY_OVER_25], old["over_25"])
+    np.testing.assert_allclose(expected, old_expected)
+    assert finals is None
+    assert old_finals is None
+    assert set(families) == {FAMILY_OVER_25}
+    assert buckets.shape == (2, 7)
+    assert scores.shape == (2, 2)
+    folded = score_matrix_from_lambdas(1.1, 0.7, config.max_goals)
+    assert scores[0, 0] == pytest.approx(folded[0, 0])
+    assert scores[0, 1] == pytest.approx(folded[1, 1])
+
+
+def test_poisson_families_apply_dixon_coles_and_the_draw_rule(
+        tmp_path: Path) -> None:
+    rho = -0.1
+    (tmp_path / "meta.json").write_text(
+        json.dumps({"dixon_coles_rho": rho}), encoding="utf-8")
+    config = _goals_run_config(
+        tmp_path,
+        score_model="dixon_coles",
+        derived=["result", "btts"])
+    rates = np.array([[2.4, 0.5]])
+    plain = full_score_matrix(2.4, 0.5)
+    adjusted = apply_dixon_coles(plain, 2.4, 0.5, rho)
+    rule = DrawBandRule(p_draw_min=0.01, max_home_away_gap=0.99)
+    families, finals, _expected, buckets, scores = _poisson_families(
+        config, rates, "goals", rule)
+    markets = goal_markets_from_matrix(adjusted)
+    home, draw, away = result_probabilities(adjusted)
+    assert scores[0, 0] == pytest.approx(float(adjusted[0, 0]))
+    assert scores[0, 0] > plain[0, 0]
+    assert families[FAMILY_OVER_25][0] == pytest.approx(markets["over_25"])
+    assert families[FAMILY_RESULT][0].tolist() == pytest.approx(
+        [home, draw, away])
+    assert families[FAMILY_BTTS][0] == pytest.approx(
+        btts_probability(adjusted))
+    assert buckets[0].sum() == pytest.approx(1.0)
+    assert finals is not None
+    assert finals.tolist() == [1]
+    _bare, bare_finals, *_rest = _poisson_families(
+        config, rates, "goals", None)
+    assert bare_finals is not None
+    assert bare_finals.tolist() == [0]
+
+
+def test_predict_rows_passes_log_anchor(
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    anchor = np.array([[0.1, 0.2], [0.3, 0.4], [0.5, 0.6]])
+    batch = SequenceBatch(
+        X_home=np.zeros((3, 1, 1)),
+        X_away=np.zeros((3, 1, 1)),
+        X_static=np.zeros((3, 1)),
+        log_anchor=anchor)
+    captured: list[list[np.ndarray]] = []
+
+    class _Scaler:
+        def transform(self, values: np.ndarray) -> np.ndarray:
+            return values
+
+    class _Model:
+        def predict(
+                self,
+                inputs: list[np.ndarray],
+                verbose: int = 0) -> np.ndarray:
+            captured.append(inputs)
+            return np.ones((inputs[0].shape[0], 2))
+
+    monkeypatch.setattr(
+        "models.pipeline.evaluation.candidates.artifacts.load_scaler_artifact",
+        lambda *_args, **_kwargs: _Scaler())
+    monkeypatch.setattr(
+        "models.pipeline.evaluation.candidates.artifacts.load_keras_model_artifact",
+        lambda *_args, **_kwargs: _Model())
+    config = _goals_run_config(tmp_path).model_copy(update={
+        "goal_anchor": True,
+        "context_params": {}})
+    _predict_rows(config, batch, np.array([0, 2]), "demo")
+    assert len(captured[0]) == 4
+    np.testing.assert_allclose(captured[0][-1], anchor[[0, 2]])
+    plain = SequenceBatch(
+        X_home=np.zeros((3, 1, 1)),
+        X_away=np.zeros((3, 1, 1)),
+        X_static=np.zeros((3, 1)))
+    _predict_rows(
+        config.model_copy(update={"goal_anchor": False}),
+        plain,
+        np.array([1]),
+        "demo")
+    assert len(captured[1]) == 3
+
+
+def test_load_candidate_output_names_a_missing_dixon_coles_meta(
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    artifact = tmp_path / "artifact"
+    artifact.mkdir()
+    (artifact / "model.keras").write_bytes(b"")
+    (artifact / "scaler.joblib").write_bytes(b"")
+    config_path = _write_dixon_config(tmp_path, artifact)
+
+    def _fail(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("database should not be opened")
+
+    monkeypatch.setattr(
+        "models.pipeline.evaluation.candidates.fetch_finished_matches",
+        _fail)
+    with pytest.raises(FileNotFoundError, match="goals_v2"):
+        load_candidate_output(
+            "goals_v2",
+            "challenger",
+            config_path,
+            date(2026, 9, 1),
+            date(2026, 11, 10))
+    (artifact / "meta.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(KeyError, match="dixon_coles_rho"):
+        load_candidate_output(
+            "goals_v2",
+            "challenger",
+            config_path,
+            date(2026, 9, 1),
+            date(2026, 11, 10))
+
+
+def test_align_outputs_slices_goal_buckets() -> None:
+    buckets = np.array([
+        [1, 0, 0, 0, 0, 0, 0],
+        [0, 1, 0, 0, 0, 0, 0],
+        [0, 0, 1, 0, 0, 0, 0]], dtype=float)
+    scores = np.array([[0.2, 0.1], [0.0, 0.4], [0.1, 0.0]])
+    first = CandidateOutput(
+        label="goals",
+        role="champion",
+        frame=_frame([3, 1, 2], [(0, 0), (1, 0), (1, 1)], 1, 1),
+        families={FAMILY_OVER_25: np.array([0.2, 0.4, 0.6])},
+        result_finals=None,
+        expected_goals=np.array([1.0, 2.0, 3.0]),
+        goal_buckets=buckets,
+        exact_scores=scores)
+    second = CandidateOutput(
+        label="other",
+        role="challenger",
+        frame=_frame([1, 2], [(1, 0), (1, 1)], 1, 1),
+        families={FAMILY_OVER_25: np.array([0.4, 0.6])},
+        result_finals=None,
+        expected_goals=np.array([2.0, 3.0]),
+        goal_buckets=buckets[1:],
+        exact_scores=scores[1:])
+    aligned = align_outputs([first, second])
+    assert aligned[0].frame.match_ids.tolist() == [1, 2]
+    assert aligned[0].goal_buckets is not None
+    assert aligned[0].exact_scores is not None
+    np.testing.assert_allclose(aligned[0].goal_buckets, buckets[1:])
+    np.testing.assert_allclose(aligned[0].exact_scores, scores[1:])
 
 
 def test_parser_compare_models_requires_spec() -> None:
@@ -403,6 +838,115 @@ def _write_config(tmp_path: Path, task_type: str) -> Path:
         "output_columns": ["p_home", "p_draw", "p_away"],
         "feature_config": {}}), encoding="utf-8")
     return path
+
+
+def _write_goals_config(
+        tmp_path: Path,
+        *,
+        derived: list[str] | None = None) -> Path:
+    families = list(derived or [])
+    path = tmp_path / "goals.json"
+    path.write_text(json.dumps({
+        "model_name": "demo",
+        "sport_id": 1,
+        "task_type": "goals_poisson",
+        "artifact_dir": str(tmp_path / "goals-artifact"),
+        "feature_builder": "FutureEventsFeatureBuilder",
+        "labeler": "FootballGoalsPoissonLabeler",
+        "trainer": "PoissonTrainer",
+        "output_columns": ["lambda_home", "lambda_away"],
+        "feature_config": {},
+        "derived_families": families,
+        "events": _goal_events(families)}), encoding="utf-8")
+    return path
+
+
+def _write_dixon_config(tmp_path: Path, artifact: Path) -> Path:
+    path = tmp_path / "dixon.json"
+    path.write_text(json.dumps({
+        "model_name": "demo",
+        "sport_id": 1,
+        "task_type": "goals_poisson",
+        "artifact_dir": str(artifact),
+        "feature_builder": "FutureEventsFeatureBuilder",
+        "labeler": "FootballGoalsPoissonLabeler",
+        "trainer": "PoissonTrainer",
+        "output_columns": ["lambda_home", "lambda_away"],
+        "feature_config": {},
+        "score_model": "dixon_coles",
+        "date_to": "2026-09-01",
+        "fixed_epochs": 1,
+        "split": {"calibration_from": "2026-04-01"}}), encoding="utf-8")
+    return path
+
+
+def _goal_events(families: list[str]) -> dict[str, int]:
+    events = {"over_25": 8, "under_25": 12}
+    if "result" in families:
+        events.update({
+            "result_home": 1,
+            "result_draw": 2,
+            "result_away": 3})
+    if "btts" in families:
+        events.update({"btts_yes": 6, "btts_no": 172})
+    return events
+
+
+def _goals_run_config(
+        artifact_dir: Path,
+        *,
+        score_model: str = "independent",
+        derived: list[str] | None = None) -> FutureEventsRunConfig:
+    families = list(derived or [])
+    payload: dict[str, object] = {
+        "model_name": "demo",
+        "sport_id": 1,
+        "task_type": "goals_poisson",
+        "artifact_dir": artifact_dir,
+        "feature_config": {},
+        "feature_builder": "FutureEventsFeatureBuilder",
+        "labeler": "FootballGoalsPoissonLabeler",
+        "trainer": "PoissonTrainer",
+        "output_columns": ["lambda_home", "lambda_away"],
+        "score_model": score_model,
+        "derived_families": families,
+        "events": _goal_events(families)}
+    if score_model == "dixon_coles":
+        payload["date_to"] = date(2026, 9, 1)
+        payload["fixed_epochs"] = 1
+        payload["split"] = ChronoSplit(calibration_from=date(2026, 4, 1))
+    return FutureEventsRunConfig.model_validate(payload)
+
+
+def _result_run_config(artifact_dir: Path) -> FutureEventsRunConfig:
+    return FutureEventsRunConfig.model_validate({
+        "model_name": "demo",
+        "sport_id": 1,
+        "task_type": "result",
+        "artifact_dir": artifact_dir,
+        "feature_config": {},
+        "feature_builder": "FutureEventsFeatureBuilder",
+        "labeler": "FootballResultLabeler",
+        "output_columns": ["p_home", "p_draw", "p_away"],
+        "events": {
+            "result_home": 1,
+            "result_draw": 2,
+            "result_away": 3}})
+
+
+def _derived_output(label: str) -> CandidateOutput:
+    return CandidateOutput(
+        label=label,
+        role="champion",
+        frame=_frame([1], [(1, 0)], 1, 1),
+        families={
+            FAMILY_RESULT: np.array([[0.5, 0.3, 0.2]]),
+            FAMILY_BTTS: np.array([0.4]),
+            FAMILY_OVER_25: np.array([0.55])},
+        result_finals=np.array([0]),
+        expected_goals=np.array([2.2]),
+        goal_buckets=np.array([[0.1, 0.2, 0.2, 0.2, 0.1, 0.1, 0.1]]),
+        exact_scores=np.array([[0.08, 0.1]]))
 
 
 def _patch_sources(
