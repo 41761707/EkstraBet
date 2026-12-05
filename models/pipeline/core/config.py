@@ -13,6 +13,7 @@ import numpy as np
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from backend.config import REPO_ROOT
+from models.pipeline.prediction.decision_rules import DrawBandRule
 
 
 def _resolve_artifact_dir(value: Any) -> Path:
@@ -185,6 +186,20 @@ def _validate_derived_families(
         _require_event_keys(events, "btts", _BTTS_EVENT_KEYS)
 
 
+def _validate_decision_rule(
+        task_type: str,
+        families: list[str],
+        rule: DrawBandRule | None) -> None:
+    """Allow a draw rule only on the config that owns 1X2."""
+    if rule is None:
+        return
+    if task_type == "result" or "result" in families:
+        return
+    raise ValueError(
+        "decision_rule requires task_type='result' "
+        "or derived family 'result'")
+
+
 def _require_event_keys(
         events: dict[str, int | str],
         family: str,
@@ -228,6 +243,7 @@ class FutureEventsRunConfig(ModelRunConfig):
     # Niezależny Poisson zostaje domyślny. Rho jest dla V2.
     score_model: Literal["independent", "dixon_coles"] = "independent"
     derived_families: list[Literal["result", "btts"]] = Field(default_factory=list)
+    decision_rule: DrawBandRule | None = None
 
     @model_validator(mode="after")
     def _validate_chrono_split(self) -> FutureEventsRunConfig:
@@ -277,6 +293,10 @@ class FutureEventsRunConfig(ModelRunConfig):
             self.task_type,
             list(self.derived_families),
             self.events)
+        _validate_decision_rule(
+            self.task_type,
+            list(self.derived_families),
+            self.decision_rule)
         if self.score_model != "dixon_coles":
             return self
         if self.task_type != "goals_poisson":

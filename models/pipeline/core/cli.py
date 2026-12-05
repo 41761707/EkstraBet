@@ -105,6 +105,7 @@ from models.pipeline.persistence.season_projection_writer import (
     fail_projection_run,
     start_projection_run,
     write_projection)
+from models.pipeline.prediction.decision_rules import DrawBandRule
 from models.pipeline.prediction.future_events_predictor import (
     FeatureCache)
 from models.pipeline.prediction.future_events_predictor import (
@@ -903,6 +904,19 @@ def _predict_batch_progress(
             "[{elapsed}<{remaining}, {rate_fmt}]"))
 
 
+def _result_decision_rule(
+        predictor: FutureEventsPredictor) -> DrawBandRule | None:
+    """Return the draw rule of the config that owns 1X2."""
+    # Dedykowany model result i rodzina pochodna nie występują razem.
+    result_config = predictor.result_config
+    if result_config is not None:
+        return result_config.decision_rule
+    goals_config = predictor.goals_config
+    if goals_config is None or "result" not in goals_config.derived_families:
+        return None
+    return goals_config.decision_rule
+
+
 def _persist_future_prediction(
         predictor: FutureEventsPredictor,
         matchup: MatchupInput,
@@ -932,7 +946,8 @@ def _persist_future_prediction(
         prediction,
         model_ids,
         event_ids,
-        select_finals)
+        select_finals,
+        _result_decision_rule(predictor))
     return write_predictions(rows)
 
 

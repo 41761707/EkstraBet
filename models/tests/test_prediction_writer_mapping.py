@@ -14,6 +14,7 @@ from models.pipeline.core.config import ResultPrediction
 from models.pipeline.persistence.prediction_writer import (
     map_predictions_to_rows,
     write_predictions)
+from models.pipeline.prediction.decision_rules import DrawBandRule
 
 
 def _event_ids() -> dict[str, int]:
@@ -197,3 +198,51 @@ def test_writer_keeps_sub_percent_when_values_are_already_percent() -> None:
 
     stored = cursor.execute.call_args_list[0].args[1][3]
     assert stored == 0.4
+
+
+def _final_event_ids(
+        prediction: dict[str, object],
+        result_rule: DrawBandRule | None,
+        select_finals: bool = True) -> set[int]:
+    rows = map_predictions_to_rows(
+        100,
+        prediction,
+        {"result": 10, "btts": 11, "goals_poisson": 12},
+        _event_ids(),
+        select_finals,
+        result_rule)
+    return {row.event_id for row in rows if row.is_final}
+
+
+def test_mapping_marks_draw_inside_the_band_and_leaves_other_finals() -> None:
+    event_ids = _event_ids()
+    prediction = _prediction()
+    prediction["result"] = ResultPrediction(0.42, 0.33, 0.25)
+    rule = DrawBandRule(p_draw_min=0.30, max_home_away_gap=0.20)
+    final_ids = _final_event_ids(prediction, rule)
+
+    assert event_ids["result_draw"] in final_ids
+    assert event_ids["result_home"] not in final_ids
+    assert event_ids["btts_yes"] in final_ids
+    assert event_ids["goals_3"] in final_ids
+    assert event_ids["over_25"] in final_ids
+    assert event_ids["exact:2:1"] in final_ids
+    assert len(final_ids) == 5
+
+
+def test_mapping_without_a_matching_rule_keeps_the_highest_result() -> None:
+    event_ids = _event_ids()
+    prediction = _prediction()
+    prediction["result"] = ResultPrediction(0.40, 0.40, 0.20)
+    outside = DrawBandRule(p_draw_min=0.30, max_home_away_gap=0.15)
+
+    assert _final_event_ids(prediction, None) == _final_event_ids(
+        prediction, outside)
+    assert event_ids["result_home"] in _final_event_ids(prediction, None)
+    assert event_ids["result_draw"] not in _final_event_ids(prediction, None)
+
+
+def test_mapping_ignores_the_rule_when_finals_are_off() -> None:
+    prediction = {"result": ResultPrediction(0.42, 0.33, 0.25)}
+    rule = DrawBandRule(p_draw_min=0.30, max_home_away_gap=0.20)
+    assert _final_event_ids(prediction, rule, select_finals=False) == set()

@@ -24,6 +24,7 @@ from models.pipeline.core.config import ResultPrediction
 from models.pipeline.core.config import SequenceBatch
 from models.pipeline.persistence.prediction_writer import (
     map_predictions_to_rows)
+from models.pipeline.prediction.decision_rules import DrawBandRule
 from models.pipeline.prediction.dixon_coles import apply_dixon_coles
 from models.pipeline.prediction.future_events_predictor import (
     FutureEventsPredictor,
@@ -468,7 +469,9 @@ def _goals_run_config(
             "models/artifacts/dev/football_goals_poisson_v1"),
         score_model: str = "independent",
         derived_families: list[str] | None = None,
-        events: dict[str, int] | None = None) -> FutureEventsRunConfig:
+        events: dict[str, int] | None = None,
+        decision_rule: dict[str, object] | None = None
+        ) -> FutureEventsRunConfig:
     payload: dict[str, object] = {
         "model_name": "FOOTBALL_GOALS_POISSON_V1",
         "task_type": "goals_poisson",
@@ -489,6 +492,8 @@ def _goals_run_config(
         payload["split"] = {"calibration_from": "2026-01-01"}
     if derived_families:
         payload["derived_families"] = derived_families
+    if decision_rule is not None:
+        payload["decision_rule"] = decision_rule
     return FutureEventsRunConfig.model_validate(payload)
 
 
@@ -720,10 +725,12 @@ def test_persist_assigns_goals_model_to_derived_families(
             prediction: dict[str, object],
             model_ids: dict[str, int],
             event_ids: dict[str, int],
-            select_finals: bool = False) -> list[object]:
+            select_finals: bool = False,
+            result_rule: object = None) -> list[object]:
         del match_id, prediction, select_finals
         seen["model_ids"] = dict(model_ids)
         seen["event_ids"] = dict(event_ids)
+        seen["result_rule"] = result_rule
         return ["row"]
 
     monkeypatch.setattr(cli_module, "resolve_model_id", lambda _name: 44)
@@ -746,6 +753,7 @@ def test_persist_assigns_goals_model_to_derived_families(
         "btts": 44}
     assert seen["event_ids"]["result_home"] == 1
     assert seen["event_ids"]["btts_yes"] == 6
+    assert seen["result_rule"] is None
 
 
 def test_persist_keeps_dedicated_family_model_ids(
@@ -771,9 +779,11 @@ def test_persist_keeps_dedicated_family_model_ids(
             prediction: dict[str, object],
             model_ids: dict[str, int],
             event_ids: dict[str, int],
-            select_finals: bool = False) -> list[object]:
+            select_finals: bool = False,
+            result_rule: object = None) -> list[object]:
         del match_id, prediction, event_ids, select_finals
         seen["model_ids"] = dict(model_ids)
+        seen["result_rule"] = result_rule
         return ["row"]
 
     monkeypatch.setattr(cli_module, "resolve_model_id", _resolve)
@@ -790,3 +800,61 @@ def test_persist_keeps_dedicated_family_model_ids(
         False)
 
     assert seen["model_ids"] == {"result": 8, "goals_poisson": 12}
+    assert seen["result_rule"] is None
+
+
+def test_persist_passes_the_rule_of_the_config_that_owns_result(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    from models.pipeline.core import cli as cli_module
+
+    rule = {"p_draw_min": 0.31, "max_home_away_gap": 0.08}
+    seen: dict[str, object] = {}
+
+    def _map(
+            match_id: int,
+            prediction: dict[str, object],
+            model_ids: dict[str, int],
+            event_ids: dict[str, int],
+            select_finals: bool = False,
+            result_rule: object = None) -> list[object]:
+        del match_id, prediction, model_ids, event_ids, select_finals
+        seen["result_rule"] = result_rule
+        return ["row"]
+
+    monkeypatch.setattr(cli_module, "resolve_model_id", lambda _name: 8)
+    monkeypatch.setattr(
+        cli_module, "resolve_event_map", lambda events: dict(events))
+    monkeypatch.setattr(cli_module, "map_predictions_to_rows", _map)
+    monkeypatch.setattr(
+        cli_module, "write_predictions", lambda rows: len(rows))
+
+    dedicated = _result_config().model_dump(mode="json")
+    dedicated["decision_rule"] = rule
+    dedicated_predictor = FutureEventsPredictor(
+        result_config=FutureEventsRunConfig.model_validate(dedicated),
+        models=LoadedFutureModels(result_model=MagicMock()),
+        feature_provider=lambda _matchup, _config: _batch())
+    cli_module._persist_future_prediction(
+        dedicated_predictor,
+        _stored_matchup(),
+        {"result": object()},
+        True)
+    assert seen["result_rule"] == DrawBandRule.model_validate(rule)
+
+    derived = _goals_run_config(
+        derived_families=["result"],
+        events={
+            "result_home": 1,
+            "result_draw": 2,
+            "result_away": 3},
+        decision_rule=rule)
+    derived_predictor = FutureEventsPredictor(
+        goals_config=derived,
+        models=LoadedFutureModels(goals_model=MagicMock()),
+        feature_provider=lambda _matchup, _config: _batch())
+    cli_module._persist_future_prediction(
+        derived_predictor,
+        _stored_matchup(),
+        {"goals_poisson": object()},
+        True)
+    assert seen["result_rule"] == DrawBandRule.model_validate(rule)

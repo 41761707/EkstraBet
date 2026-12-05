@@ -93,7 +93,8 @@ def persist_lineup_prediction(
             predictions[entry.model_name],
             _model_ids(entry),
             resolve_event_map(entry.config.events),
-            select_finals)
+            select_finals,
+            entry.config.decision_rule)
         # Zerujemy finał pretendenta zanim zapis otworzy transakcję.
         routed = route_prediction_rows(rows, roles, families)
         added_published, added_shadow = persist_routed_rows(
