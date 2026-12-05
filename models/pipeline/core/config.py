@@ -193,6 +193,8 @@ class FutureEventsRunConfig(ModelRunConfig):
     context_params: FootballContextParams | None = None
     goal_anchor: bool = False
     max_log_deviation: float = Field(default=1.5, gt=0.0)
+    # Niezależny Poisson zostaje domyślny. Rho jest dla V2.
+    score_model: Literal["independent", "dixon_coles"] = "independent"
 
     @model_validator(mode="after")
     def _validate_chrono_split(self) -> FutureEventsRunConfig:
@@ -238,6 +240,17 @@ class FutureEventsRunConfig(ModelRunConfig):
                 "goal_anchor requires task_type='goals_poisson'")
         if self.goal_anchor and self.context_params is None:
             raise ValueError("goal_anchor requires context_params")
+        if self.score_model != "dixon_coles":
+            return self
+        if self.task_type != "goals_poisson":
+            raise ValueError(
+                "score_model='dixon_coles' requires "
+                "task_type='goals_poisson'")
+        calibration_from = (
+            self.split.calibration_from if self.split else None)
+        if calibration_from is None:
+            raise ValueError(
+                "dixon_coles requires split.calibration_from")
         return self
 
 
