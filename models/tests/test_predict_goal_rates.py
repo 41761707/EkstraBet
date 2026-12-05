@@ -147,6 +147,51 @@ def test_predict_goal_rates_rejects_invalid_batch_size() -> None:
         predictor.predict_goal_rates(_batch(1), batch_size=0)
 
 
+def test_predict_goal_rates_keeps_log_anchor_across_chunks() -> None:
+    model = MagicMock()
+    model.predict.side_effect = [
+        np.asarray([[1.0, 0.5]], dtype=float),
+        np.asarray([[1.2, 0.7]], dtype=float)]
+    config = FutureEventsRunConfig(
+        model_name="FOOTBALL_GOALS_POISSON_V2",
+        task_type="goals_poisson",
+        model_version="2.0.0",
+        artifact_dir="models/artifacts/dev/football_goals_poisson_v2",
+        feature_config={},
+        feature_builder="FutureEventsFeatureBuilder",
+        labeler="FootballGoalsPoissonLabeler",
+        trainer="PoissonTrainer",
+        output_columns=["lambda_home", "lambda_away"],
+        window_size=8,
+        events={},
+        goal_anchor=True,
+        context_params={})
+    anchor = np.array([[0.1, 0.2], [0.3, 0.4]], dtype=float)
+    batch = SequenceBatch(
+        X_home=np.zeros((2, 2, 3), dtype=float),
+        X_away=np.zeros((2, 2, 3), dtype=float),
+        X_static=np.zeros((2, 4), dtype=float),
+        log_anchor=anchor)
+    scaler = MagicMock()
+    scaler.transform.side_effect = lambda values: values + 1.0
+    predictor = FutureEventsPredictor(
+        goals_config=config,
+        models=LoadedFutureModels(
+            goals_model=model,
+            goals_scaler=scaler),
+        feature_provider=lambda _matchup, _config: batch)
+
+    rates = predictor.predict_goal_rates(batch, batch_size=1)
+
+    assert rates.shape == (2, 2)
+    assert model.predict.call_count == 2
+    first = model.predict.call_args_list[0].args[0]
+    second = model.predict.call_args_list[1].args[0]
+    np.testing.assert_allclose(first[-1], anchor[:1])
+    np.testing.assert_allclose(second[-1], anchor[1:])
+    np.testing.assert_allclose(first[2], np.ones((1, 4)))
+
+
 def test_predict_goal_rates_empty_batch() -> None:
     model = MagicMock()
     predictor = _predictor_with_model(model)

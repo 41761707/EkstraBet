@@ -116,4 +116,7 @@ def _predictor_for(entry: LineupEntry) -> FutureEventsPredictor:
 
 def _model_ids(entry: LineupEntry) -> dict[str, int]:
     """Point every family of this predictor at the same model id."""
-    return {entry.config.task_type: entry.model_id}
+    model_ids = {entry.config.task_type: entry.model_id}
+    for family in entry.config.derived_families:
+        model_ids[family] = entry.model_id
+    return model_ids

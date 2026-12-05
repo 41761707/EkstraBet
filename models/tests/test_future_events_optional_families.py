@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import date
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -12,18 +13,30 @@ import numpy as np
 import pytest
 import tqdm as tqdm_module
 import tqdm.std as tqdm_std
+from pydantic import ValidationError
 
 from models.pipeline.core.cli import build_parser
 from models.pipeline.core.cli import _future_predictor
 from models.pipeline.core.config import BttsPrediction
 from models.pipeline.core.config import FutureEventsRunConfig
 from models.pipeline.core.config import MatchupInput
+from models.pipeline.core.config import ResultPrediction
 from models.pipeline.core.config import SequenceBatch
 from models.pipeline.persistence.prediction_writer import (
     map_predictions_to_rows)
+from models.pipeline.prediction.dixon_coles import apply_dixon_coles
 from models.pipeline.prediction.future_events_predictor import (
     FutureEventsPredictor,
-    LoadedFutureModels)
+    LoadedFutureModels,
+    load_future_models)
+from models.pipeline.prediction.score_matrix import btts_probability
+from models.pipeline.prediction.score_matrix import derive_goal_markets
+from models.pipeline.prediction.score_matrix import fold_score_matrix
+from models.pipeline.prediction.score_matrix import full_score_matrix
+from models.pipeline.prediction.score_matrix import goal_markets_from_matrix
+from models.pipeline.prediction.score_matrix import result_probabilities
+from models.pipeline.prediction.score_matrix import score_matrix_from_lambdas
+from models.pipeline.prediction.score_matrix import top_exact_scores
 
 
 def _matchup() -> MatchupInput:
@@ -421,3 +434,359 @@ def test_run_predict_pair_builds_shared_history(
 
     assert payload["written"] == 0
     assert predictor.predict_pair.call_args.kwargs["context"] is context
+
+
+_DERIVED_EVENTS = {
+    "result_home": 1,
+    "result_draw": 2,
+    "result_away": 3,
+    "btts_yes": 6,
+    "btts_no": 172}
+
+
+def _result_config() -> FutureEventsRunConfig:
+    return FutureEventsRunConfig(
+        model_name="FOOTBALL_RESULT_V2",
+        task_type="result",
+        model_version="2.0.0",
+        artifact_dir="models/artifacts/dev/football_result_v2",
+        feature_config={},
+        feature_builder="FutureEventsFeatureBuilder",
+        labeler="FootballResultLabeler",
+        trainer="LstmTrainer",
+        output_columns=["p_home", "p_draw", "p_away"],
+        window_size=8,
+        events={
+            "result_home": 1,
+            "result_draw": 2,
+            "result_away": 3})
+
+
+def _goals_run_config(
+        *,
+        artifact_dir: str | Path = (
+            "models/artifacts/dev/football_goals_poisson_v1"),
+        score_model: str = "independent",
+        derived_families: list[str] | None = None,
+        events: dict[str, int] | None = None) -> FutureEventsRunConfig:
+    payload: dict[str, object] = {
+        "model_name": "FOOTBALL_GOALS_POISSON_V1",
+        "task_type": "goals_poisson",
+        "model_version": "1.0.0",
+        "artifact_dir": artifact_dir,
+        "feature_config": {},
+        "feature_builder": "FutureEventsFeatureBuilder",
+        "labeler": "FootballGoalsPoissonLabeler",
+        "trainer": "PoissonTrainer",
+        "output_columns": ["lambda_home", "lambda_away"],
+        "window_size": 8,
+        "events": {} if events is None else events}
+    if score_model != "independent":
+        payload["model_name"] = "FOOTBALL_GOALS_POISSON_V2"
+        payload["score_model"] = score_model
+        payload["date_to"] = "2026-09-01"
+        payload["fixed_epochs"] = 1
+        payload["split"] = {"calibration_from": "2026-01-01"}
+    if derived_families:
+        payload["derived_families"] = derived_families
+    return FutureEventsRunConfig.model_validate(payload)
+
+
+def _goals_predictor(
+        config: FutureEventsRunConfig,
+        rates: np.ndarray,
+        meta: dict[str, float] | None = None
+        ) -> tuple[FutureEventsPredictor, MagicMock]:
+    model = MagicMock()
+    model.predict.return_value = rates
+    predictor = FutureEventsPredictor(
+        goals_config=config,
+        models=LoadedFutureModels(goals_model=model, goals_meta=meta),
+        feature_provider=lambda _matchup, _config: _batch())
+    return predictor, model
+
+
+def _stored_matchup() -> MatchupInput:
+    return MatchupInput(
+        home_team_id=10,
+        away_team_id=945,
+        league_id=1,
+        season_id=1,
+        as_of_date=date(2026, 7, 24),
+        match_id=55)
+
+
+def test_independent_goals_match_folded_poisson() -> None:
+    predictor, model = _goals_predictor(
+        _goals_run_config(),
+        np.asarray([[1.4, 0.9]], dtype=float))
+
+    payload = predictor.predict_pair(_matchup())
+
+    goals = payload["goals_poisson"]
+    expected = score_matrix_from_lambdas(1.4, 0.9, max_goals=5)
+    markets = derive_goal_markets(expected, 1.4, 0.9)
+    assert set(payload) == {"goals_poisson"}
+    np.testing.assert_allclose(goals.score_matrix, expected)
+    assert goals.over_25 == pytest.approx(markets["over_25"])
+    assert goals.under_25 == pytest.approx(markets["under_25"])
+    assert goals.dixon_coles_rho is None
+    assert goals.top_exact_scores == top_exact_scores(expected, 5, 5)
+    model.predict.assert_called_once()
+
+
+def test_derived_families_use_unfolded_independent_matrix() -> None:
+    predictor, _model = _goals_predictor(
+        _goals_run_config(
+            derived_families=["result", "btts"],
+            events=_DERIVED_EVENTS),
+        np.asarray([[0.8, 0.8]], dtype=float))
+
+    payload = predictor.predict_pair(_matchup())
+
+    full = full_score_matrix(0.8, 0.8)
+    home, draw, away = result_probabilities(full)
+    yes = btts_probability(full)
+    result = payload["result"]
+    btts = payload["btts"]
+    assert isinstance(result, ResultPrediction)
+    assert isinstance(btts, BttsPrediction)
+    assert result.p_home == pytest.approx(home)
+    assert result.p_draw == pytest.approx(draw)
+    assert result.p_away == pytest.approx(away)
+    assert draw == pytest.approx(0.3533, abs=1e-4)
+    assert btts.p_yes == pytest.approx(yes)
+    assert btts.p_no == pytest.approx(1.0 - yes)
+    folded = score_matrix_from_lambdas(0.8, 0.8)
+    np.testing.assert_allclose(
+        payload["goals_poisson"].score_matrix, folded)
+
+
+def test_dixon_coles_prediction_uses_meta_rho() -> None:
+    rho = -0.1
+    predictor, model = _goals_predictor(
+        _goals_run_config(
+            score_model="dixon_coles",
+            derived_families=["result", "btts"],
+            events=_DERIVED_EVENTS),
+        np.asarray([[1.4, 0.9]], dtype=float),
+        {"dixon_coles_rho": rho})
+
+    payload = predictor.predict_pair(_matchup())
+
+    full = apply_dixon_coles(
+        full_score_matrix(1.4, 0.9), 1.4, 0.9, rho)
+    folded = fold_score_matrix(full, 5)
+    markets = goal_markets_from_matrix(full)
+    goals = payload["goals_poisson"]
+    np.testing.assert_allclose(goals.score_matrix, folded)
+    assert goals.dixon_coles_rho == pytest.approx(rho)
+    assert goals.over_25 == pytest.approx(float(markets["over_25"]))
+    assert payload["result"].p_home == pytest.approx(
+        result_probabilities(full)[0])
+    assert payload["btts"].p_yes == pytest.approx(btts_probability(full))
+    assert not np.allclose(
+        goals.score_matrix,
+        score_matrix_from_lambdas(1.4, 0.9))
+    model.predict.assert_called_once()
+
+
+def test_dixon_coles_prediction_requires_rho() -> None:
+    predictor, _model = _goals_predictor(
+        _goals_run_config(
+            score_model="dixon_coles",
+            derived_families=["result"],
+            events={
+                "result_home": 1,
+                "result_draw": 2,
+                "result_away": 3}),
+        np.asarray([[1.4, 0.9]], dtype=float))
+
+    with pytest.raises(KeyError, match="dixon_coles_rho"):
+        predictor.predict_pair(_matchup())
+
+
+def test_dixon_coles_load_requires_rho_file(tmp_path: Path) -> None:
+    config = _goals_run_config(
+        artifact_dir=tmp_path,
+        score_model="dixon_coles",
+        derived_families=["result", "btts"],
+        events=_DERIVED_EVENTS)
+
+    with pytest.raises(FileNotFoundError, match="meta.json"):
+        load_future_models(None, None, config)
+    (tmp_path / "meta.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(KeyError, match="dixon_coles_rho"):
+        load_future_models(None, None, config)
+
+
+def test_result_family_cannot_be_configured_twice() -> None:
+    goals = _goals_run_config(
+        derived_families=["result"],
+        events={
+            "result_home": 1,
+            "result_draw": 2,
+            "result_away": 3})
+    with pytest.raises(ValueError, match="result family configured twice"):
+        FutureEventsPredictor(
+            result_config=_result_config(),
+            goals_config=goals,
+            models=LoadedFutureModels(),
+            feature_provider=lambda _matchup, _config: _batch())
+
+
+def test_btts_family_cannot_be_configured_twice() -> None:
+    goals = _goals_run_config(
+        derived_families=["btts"],
+        events={"btts_yes": 6, "btts_no": 172})
+    with pytest.raises(ValueError, match="btts family configured twice"):
+        FutureEventsPredictor(
+            btts_config=_btts_config(),
+            goals_config=goals,
+            models=LoadedFutureModels(),
+            feature_provider=lambda _matchup, _config: _batch())
+
+
+def test_result_model_can_sit_beside_derived_btts() -> None:
+    result_model = MagicMock()
+    result_model.predict.return_value = np.asarray(
+        [[0.5, 0.2, 0.3]], dtype=float)
+    goals_model = MagicMock()
+    goals_model.predict.return_value = np.asarray(
+        [[0.8, 0.8]], dtype=float)
+    predictor = FutureEventsPredictor(
+        result_config=_result_config(),
+        goals_config=_goals_run_config(
+            derived_families=["btts"],
+            events={"btts_yes": 6, "btts_no": 172}),
+        models=LoadedFutureModels(
+            result_model=result_model,
+            goals_model=goals_model),
+        feature_provider=lambda _matchup, _config: _batch())
+
+    payload = predictor.predict_pair(_matchup())
+
+    assert set(payload) == {"result", "btts", "goals_poisson"}
+    assert payload["result"].p_home == pytest.approx(0.5)
+    assert payload["result"].p_draw == pytest.approx(0.2)
+    assert payload["btts"].p_yes == pytest.approx(
+        btts_probability(full_score_matrix(0.8, 0.8)))
+
+
+def test_derived_families_require_poisson_and_event_keys() -> None:
+    with pytest.raises(ValidationError, match="goals_poisson"):
+        FutureEventsRunConfig(
+            model_name="FOOTBALL_RESULT_V2",
+            task_type="result",
+            model_version="2.0.0",
+            artifact_dir="models/artifacts/dev/football_result_v2",
+            feature_config={},
+            feature_builder="FutureEventsFeatureBuilder",
+            labeler="FootballResultLabeler",
+            trainer="LstmTrainer",
+            output_columns=["p_home", "p_draw", "p_away"],
+            window_size=8,
+            events={
+                "result_home": 1,
+                "result_draw": 2,
+                "result_away": 3},
+            derived_families=["result"])
+    with pytest.raises(ValidationError, match="result_draw"):
+        _goals_run_config(
+            derived_families=["result"],
+            events={"result_home": 1})
+    with pytest.raises(ValidationError, match="btts_no"):
+        _goals_run_config(
+            derived_families=["btts"],
+            events={"btts_yes": 6})
+
+
+def test_persist_assigns_goals_model_to_derived_families(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    from models.pipeline.core import cli as cli_module
+
+    config = _goals_run_config(
+        score_model="dixon_coles",
+        derived_families=["result", "btts"],
+        events=_DERIVED_EVENTS)
+    predictor = FutureEventsPredictor(
+        goals_config=config,
+        models=LoadedFutureModels(goals_model=MagicMock()),
+        feature_provider=lambda _matchup, _config: _batch())
+    seen: dict[str, object] = {}
+
+    def _map(
+            match_id: int,
+            prediction: dict[str, object],
+            model_ids: dict[str, int],
+            event_ids: dict[str, int],
+            select_finals: bool = False) -> list[object]:
+        del match_id, prediction, select_finals
+        seen["model_ids"] = dict(model_ids)
+        seen["event_ids"] = dict(event_ids)
+        return ["row"]
+
+    monkeypatch.setattr(cli_module, "resolve_model_id", lambda _name: 44)
+    monkeypatch.setattr(
+        cli_module, "resolve_event_map", lambda events: dict(events))
+    monkeypatch.setattr(cli_module, "map_predictions_to_rows", _map)
+    monkeypatch.setattr(
+        cli_module, "write_predictions", lambda rows: len(rows))
+
+    written = cli_module._persist_future_prediction(
+        predictor,
+        _stored_matchup(),
+        {"goals_poisson": object()},
+        True)
+
+    assert written == 1
+    assert seen["model_ids"] == {
+        "goals_poisson": 44,
+        "result": 44,
+        "btts": 44}
+    assert seen["event_ids"]["result_home"] == 1
+    assert seen["event_ids"]["btts_yes"] == 6
+
+
+def test_persist_keeps_dedicated_family_model_ids(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    from models.pipeline.core import cli as cli_module
+
+    predictor = FutureEventsPredictor(
+        result_config=_result_config(),
+        goals_config=_goals_run_config(events={"over_25": 8}),
+        models=LoadedFutureModels(
+            result_model=MagicMock(),
+            goals_model=MagicMock()),
+        feature_provider=lambda _matchup, _config: _batch())
+    seen: dict[str, object] = {}
+
+    def _resolve(name: str) -> int:
+        if name == "FOOTBALL_RESULT_V2":
+            return 8
+        return 12
+
+    def _map(
+            match_id: int,
+            prediction: dict[str, object],
+            model_ids: dict[str, int],
+            event_ids: dict[str, int],
+            select_finals: bool = False) -> list[object]:
+        del match_id, prediction, event_ids, select_finals
+        seen["model_ids"] = dict(model_ids)
+        return ["row"]
+
+    monkeypatch.setattr(cli_module, "resolve_model_id", _resolve)
+    monkeypatch.setattr(
+        cli_module, "resolve_event_map", lambda events: dict(events))
+    monkeypatch.setattr(cli_module, "map_predictions_to_rows", _map)
+    monkeypatch.setattr(
+        cli_module, "write_predictions", lambda rows: len(rows))
+
+    cli_module._persist_future_prediction(
+        predictor,
+        _stored_matchup(),
+        {"result": object(), "goals_poisson": object()},
+        False)
+
+    assert seen["model_ids"] == {"result": 8, "goals_poisson": 12}

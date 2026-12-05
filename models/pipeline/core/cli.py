@@ -921,9 +921,12 @@ def _persist_future_prediction(
             predictor.btts_config.model_name)
         event_ids.update(resolve_event_map(predictor.btts_config.events))
     if predictor.goals_config is not None:
-        model_ids["goals_poisson"] = resolve_model_id(
+        goals_model_id = resolve_model_id(
             predictor.goals_config.model_name)
+        model_ids["goals_poisson"] = goals_model_id
         event_ids.update(resolve_event_map(predictor.goals_config.events))
+        for family in predictor.goals_config.derived_families:
+            model_ids[family] = goals_model_id
     rows = map_predictions_to_rows(
         matchup.match_id,
         prediction,

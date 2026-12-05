@@ -165,6 +165,38 @@ def _static_column_needs_context(column: str) -> bool:
     return "_ctx_" in column
 
 
+_RESULT_EVENT_KEYS = ("result_home", "result_draw", "result_away")
+_BTTS_EVENT_KEYS = ("btts_yes", "btts_no")
+
+
+def _validate_derived_families(
+        task_type: str,
+        families: list[str],
+        events: dict[str, int | str]) -> None:
+    """Require a Poisson task and the event keys of each derived family."""
+    if not families:
+        return
+    if task_type != "goals_poisson":
+        raise ValueError(
+            "derived_families requires task_type='goals_poisson'")
+    if "result" in families:
+        _require_event_keys(events, "result", _RESULT_EVENT_KEYS)
+    if "btts" in families:
+        _require_event_keys(events, "btts", _BTTS_EVENT_KEYS)
+
+
+def _require_event_keys(
+        events: dict[str, int | str],
+        family: str,
+        required: tuple[str, ...]) -> None:
+    missing = [key for key in required if key not in events]
+    if not missing:
+        return
+    joined = ", ".join(missing)
+    raise ValueError(
+        f"derived family '{family}' requires events {joined}")
+
+
 class FutureEventsRunConfig(ModelRunConfig):
     """Configuration for result, BTTS, or Poisson future-event runs."""
 
@@ -195,6 +227,7 @@ class FutureEventsRunConfig(ModelRunConfig):
     max_log_deviation: float = Field(default=1.5, gt=0.0)
     # Niezależny Poisson zostaje domyślny. Rho jest dla V2.
     score_model: Literal["independent", "dixon_coles"] = "independent"
+    derived_families: list[Literal["result", "btts"]] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _validate_chrono_split(self) -> FutureEventsRunConfig:
@@ -240,6 +273,10 @@ class FutureEventsRunConfig(ModelRunConfig):
                 "goal_anchor requires task_type='goals_poisson'")
         if self.goal_anchor and self.context_params is None:
             raise ValueError("goal_anchor requires context_params")
+        _validate_derived_families(
+            self.task_type,
+            list(self.derived_families),
+            self.events)
         if self.score_model != "dixon_coles":
             return self
         if self.task_type != "goals_poisson":
@@ -344,7 +381,7 @@ class BttsPrediction:
 
 @dataclass(frozen=True)
 class GoalsPoissonPrediction:
-    """Poisson lambdas and derived score and goal markets."""
+    """Poisson lambdas, score markets and an optional Dixon-Coles rho."""
 
     lambda_home: float
     lambda_away: float
@@ -353,6 +390,7 @@ class GoalsPoissonPrediction:
     over_25: float
     under_25: float
     top_exact_scores: list[tuple[str, float]]
+    dixon_coles_rho: float | None = None
 
 
 @dataclass(frozen=True)

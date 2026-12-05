@@ -26,8 +26,9 @@ def _config(
         model_name: str,
         task_type: str,
         events: dict[str, int],
-        ratings: dict[str, Any] | None = None) -> FutureEventsRunConfig:
-    return FutureEventsRunConfig.model_validate({
+        ratings: dict[str, Any] | None = None,
+        derived_families: list[str] | None = None) -> FutureEventsRunConfig:
+    payload: dict[str, object] = {
         "model_name": model_name,
         "sport_id": 1,
         "task_type": task_type,
@@ -38,7 +39,10 @@ def _config(
         "output_columns": ["value"],
         "feature_config": {},
         "events": events,
-        "ratings": ratings or {"elo": True}})
+        "ratings": ratings or {"elo": True}}
+    if derived_families:
+        payload["derived_families"] = derived_families
+    return FutureEventsRunConfig.model_validate(payload)
 
 
 def _entry(
@@ -48,7 +52,8 @@ def _entry(
         status: str,
         family_id: int,
         events: dict[str, int] | None = None,
-        ratings: dict[str, Any] | None = None) -> LineupEntry:
+        ratings: dict[str, Any] | None = None,
+        derived_families: list[str] | None = None) -> LineupEntry:
     mapped = events or {
         "result_home": 1,
         "result_draw": 2,
@@ -57,7 +62,8 @@ def _entry(
         model_name=model_name,
         model_id=model_id,
         config_path=Path(f"{model_name}.json"),
-        config=_config(model_name, task_type, mapped, ratings),
+        config=_config(
+            model_name, task_type, mapped, ratings, derived_families),
         family_statuses={family_id: status})
 
 
@@ -275,3 +281,62 @@ def test_persist_loads_event_families_once_when_omitted() -> None:
             False)
     fetch.assert_called_once()
     assert set(fetch.call_args.args[0]) == {1, 2, 3}
+
+
+def test_persist_points_derived_families_at_the_goals_model() -> None:
+    goals = _entry(
+        "FOOTBALL_GOALS_POISSON_V2",
+        12,
+        "goals_poisson",
+        MODEL_STATUS_CHAMPION,
+        3,
+        events={
+            "over_25": 8,
+            "result_home": 1,
+            "result_draw": 2,
+            "result_away": 3,
+            "btts_yes": 6,
+            "btts_no": 172},
+        derived_families=["result", "btts"])
+    seen: list[dict[str, int]] = []
+
+    def _map(
+            match_id: int,
+            prediction: dict[str, object],
+            model_ids: dict[str, int],
+            event_ids: dict[str, int],
+            select_finals: bool = False) -> list[object]:
+        del prediction, event_ids, select_finals
+        seen.append(dict(model_ids))
+        from models.pipeline.core.config import PredictionWriteRow
+        return [PredictionWriteRow(
+            match_id=match_id,
+            model_id=12,
+            event_id=8,
+            value=0.5,
+            is_final=False)]
+
+    roles = ModelRoles(
+        roles=(FamilyRole(
+            12,
+            "FOOTBALL_GOALS_POISSON_V2",
+            3,
+            MODEL_STATUS_CHAMPION),),
+        active_by_model={12: 1})
+    with patch(
+            "models.pipeline.prediction.lineup_runner.map_predictions_to_rows",
+            side_effect=_map), patch(
+            "models.pipeline.prediction.lineup_runner.persist_routed_rows",
+            return_value=(1, 0)):
+        written = persist_lineup_prediction(
+            _matchup(),
+            [(goals, object())],
+            {"FOOTBALL_GOALS_POISSON_V2": {"goals_poisson": {}}},
+            roles,
+            False,
+            event_families={8: 3})
+    assert seen == [{
+        "goals_poisson": 12,
+        "result": 12,
+        "btts": 12}]
+    assert written == {"published": 1, "shadow": 0}
