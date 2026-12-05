@@ -47,6 +47,8 @@ from models.pipeline.evaluation.candidates import CandidateOutput
 from models.pipeline.evaluation.candidates import align_outputs
 from models.pipeline.evaluation.candidates import family_of_task
 from models.pipeline.evaluation.candidates import load_candidate_output
+from models.pipeline.evaluation.draw_rule_tuning import DrawRuleTuningConfig
+from models.pipeline.evaluation.draw_rule_tuning import tune_draw_rule
 from models.pipeline.evaluation.gate import GateThresholds
 from models.pipeline.evaluation.gate import offline_decision
 from models.pipeline.evaluation.gate import recommend
@@ -80,6 +82,8 @@ _SPEC_KEYS = (
     "candidates",
     "output_path")
 _FAMILY_ORDER = (FAMILY_RESULT, FAMILY_BTTS, FAMILY_OVER_25)
+# Rola jest wymagana przez load_candidate_output i nie zmienia rachunku.
+_DRAW_TUNING_ROLE = "challenger"
 _NO_MARKET = "no complete market"
 _NO_PRICE = "no priced selections"
 _NO_COMPARED = "no comparable matches"
@@ -153,6 +157,89 @@ def run_compare_models(args: object) -> dict[str, Any]:
     report = _build_report(spec, loaded)
     _write_report(report, _repo_path(spec["output_path"]))
     return report
+
+
+def run_tune_draw_rule(args: object) -> dict[str, Any]:
+    """Fit a draw-band rule on the training calibration window.
+
+    The frozen test starts at ``date_to`` and is not loaded. The
+    chosen rule is written to ``--output`` only. The training config
+    stays unchanged.
+    """
+    config_path = Path(getattr(args, "config"))
+    loaded = _future_events_config(config_path)
+    _require_result_family(loaded)
+    window_from, window_to = _calibration_window(loaded)
+    tuning = _load_draw_tuning(getattr(args, "tuning_config", None))
+    # date_to treningu jest początkiem zamrożonego testu.
+    scored = load_candidate_output(
+        loaded.model_name,
+        _DRAW_TUNING_ROLE,
+        config_path,
+        window_from,
+        window_to)
+    report = tune_draw_rule(
+        _require_result_matrix(scored),
+        _result_outcomes(
+            scored.frame.home_goals,
+            scored.frame.away_goals),
+        tuning)
+    report["model_name"] = loaded.model_name
+    report["window_from"] = window_from.isoformat()
+    report["window_to"] = window_to.isoformat()
+    _write_report(report, Path(getattr(args, "output")))
+    return report
+
+
+def _future_events_config(path: Path) -> FutureEventsRunConfig:
+    loaded = load_model_config(path)
+    if not isinstance(loaded, FutureEventsRunConfig):
+        raise ValueError(
+            "tune-draw-rule requires a future-event model config")
+    return loaded
+
+
+def _require_result_family(config: FutureEventsRunConfig) -> None:
+    if config.task_type == "result" or "result" in config.derived_families:
+        return
+    raise ValueError(
+        "tune-draw-rule requires task_type='result' "
+        "or derived family 'result'")
+
+
+def _calibration_window(config: FutureEventsRunConfig) -> tuple[date, date]:
+    start = config.split.calibration_from if config.split else None
+    end = config.date_to
+    if start is None or end is None or start >= end:
+        raise ValueError(
+            "tune-draw-rule requires split.calibration_from "
+            "before date_to")
+    return start, end
+
+
+def _load_draw_tuning(path: object) -> DrawRuleTuningConfig:
+    if path is None:
+        return DrawRuleTuningConfig()
+    source = Path(str(path))
+    try:
+        payload = json.loads(source.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Invalid tuning config JSON: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise ValueError("tuning config must be a JSON object")
+    try:
+        return DrawRuleTuningConfig.model_validate(payload)
+    except ValidationError as exc:
+        raise ValueError(f"Invalid tuning config: {exc}") from exc
+
+
+def _require_result_matrix(scored: CandidateOutput) -> np.ndarray:
+    values = scored.families.get(FAMILY_RESULT)
+    if values is None:
+        raise ValueError(
+            f"Candidate {scored.label} did not produce "
+            "the result family")
+    return np.asarray(values, dtype=float)
 
 
 def run_shadow_report(args: object) -> dict[str, Any]:
