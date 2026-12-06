@@ -53,6 +53,12 @@
       "role": "challenger",
       "families": ["btts"],
       "config": "models/configs/training/football_btts_v3.json"
+    },
+    {
+      "label": "goals_v2",
+      "role": "challenger",
+      "families": ["result", "btts", "over_25"],
+      "config": "models/configs/training/football_goals_poisson_v2.json"
     }
   ],
   "thresholds": {},

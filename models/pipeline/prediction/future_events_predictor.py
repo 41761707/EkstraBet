@@ -186,6 +186,9 @@ def load_future_models(
     result_meta, result_calibrator = _family_calibration(result_config)
     btts_meta, btts_calibrator = _family_calibration(btts_config)
     goals_meta, goals_calibrator = _family_calibration(goals_config)
+    # Ten sam strażnik, gdy 1X2 albo BTTS idzie z osobnego Poissona.
+    _require_dixon_coles_rho(result_config, result_meta)
+    _require_dixon_coles_rho(btts_config, btts_meta)
     _require_dixon_coles_rho(goals_config, goals_meta)
     return LoadedFutureModels(
         result_model=(
@@ -499,6 +502,14 @@ class FutureEventsPredictor:
             raise RuntimeError("Result model is not configured")
         batch = self._batch_for(
             matchup, self.result_config, cache=cache, context=context)
+        if self.result_config.task_type == "goals_poisson":
+            return _result_from_matrix(_poisson_full_matrix(
+                self.models.result_model,
+                self.models.result_scaler,
+                self.result_config,
+                self.models.result_league_vocab,
+                self.models.result_meta,
+                batch))
         values = _family_probabilities(
             _predict_array(
                 self.models.result_model,
@@ -524,6 +535,14 @@ class FutureEventsPredictor:
             raise RuntimeError("BTTS model is not configured")
         batch = self._batch_for(
             matchup, self.btts_config, cache=cache, context=context)
+        if self.btts_config.task_type == "goals_poisson":
+            return _btts_from_matrix(_poisson_full_matrix(
+                self.models.btts_model,
+                self.models.btts_scaler,
+                self.btts_config,
+                self.models.btts_league_vocab,
+                self.models.btts_meta,
+                batch))
         values = _family_probabilities(
             _predict_array(
                 self.models.btts_model,
@@ -553,6 +572,35 @@ class FutureEventsPredictor:
         rho = _loaded_dixon_coles_rho(
             self.goals_config, self.models.goals_meta)
         return _goals_outputs(rates, self.goals_config, rho)
+
+
+def _poisson_full_matrix(
+        model: Any,
+        scaler: Any | None,
+        config: FutureEventsRunConfig,
+        league_vocab: list[int] | None,
+        meta: dict[str, Any] | None,
+        batch: SequenceBatch) -> np.ndarray:
+    """Return the unfolded score matrix for one Poisson slot."""
+    scaled = _scaled_batch(batch, scaler)
+    rates = _reshape_goal_rates(
+        _predict_array(model, scaled, config, league_vocab),
+        int(scaled.X_home.shape[0]))
+    rho = _loaded_dixon_coles_rho(config, meta)
+    _stored, matrix = _goals_outputs(rates[0], config, rho)
+    return matrix
+
+
+def _result_from_matrix(matrix: np.ndarray) -> ResultPrediction:
+    """Read 1X2 from a score matrix."""
+    home, draw, away = result_probabilities(matrix)
+    return ResultPrediction(p_home=home, p_draw=draw, p_away=away)
+
+
+def _btts_from_matrix(matrix: np.ndarray) -> BttsPrediction:
+    """Read BTTS from a score matrix."""
+    yes = btts_probability(matrix)
+    return BttsPrediction(p_yes=yes, p_no=1.0 - yes)
 
 
 def _lambda_pair(rates: np.ndarray) -> tuple[float, float]:

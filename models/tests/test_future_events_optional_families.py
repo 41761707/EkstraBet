@@ -625,6 +625,47 @@ def test_dixon_coles_load_requires_rho_file(tmp_path: Path) -> None:
         load_future_models(None, None, config)
 
 
+def test_result_and_btts_slots_can_be_separate_poisson_models() -> None:
+    result_model = MagicMock()
+    result_model.predict.return_value = np.asarray([[0.8, 0.8]])
+    btts_model = MagicMock()
+    btts_model.predict.return_value = np.asarray([[1.2, 0.4]])
+    goals_model = MagicMock()
+    goals_model.predict.return_value = np.asarray([[1.4, 0.9]])
+    predictor = FutureEventsPredictor(
+        result_config=_goals_run_config(
+            derived_families=["result"],
+            events={
+                "result_home": 1,
+                "result_draw": 2,
+                "result_away": 3}),
+        btts_config=_goals_run_config(
+            derived_families=["btts"],
+            events={"btts_yes": 6, "btts_no": 172}),
+        goals_config=_goals_run_config(),
+        models=LoadedFutureModels(
+            result_model=result_model,
+            btts_model=btts_model,
+            goals_model=goals_model),
+        feature_provider=lambda _matchup, _config: _batch())
+
+    payload = predictor.predict_pair(_matchup())
+
+    full_result = full_score_matrix(0.8, 0.8)
+    full_btts = full_score_matrix(1.2, 0.4)
+    home, draw, away = result_probabilities(full_result)
+    assert payload["result"].p_home == pytest.approx(home)
+    assert payload["result"].p_draw == pytest.approx(draw)
+    assert payload["result"].p_away == pytest.approx(away)
+    assert payload["btts"].p_yes == pytest.approx(
+        btts_probability(full_btts))
+    expected = score_matrix_from_lambdas(1.4, 0.9, max_goals=5)
+    np.testing.assert_allclose(
+        payload["goals_poisson"].score_matrix, expected)
+    assert result_model.predict.call_count == 1
+    assert goals_model.predict.call_count == 1
+
+
 def test_result_family_cannot_be_configured_twice() -> None:
     goals = _goals_run_config(
         derived_families=["result"],
