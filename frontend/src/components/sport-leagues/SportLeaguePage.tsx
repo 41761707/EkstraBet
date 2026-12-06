@@ -4,6 +4,7 @@ import { HockeyLeagueEventRankings } from "@/components/hockey/HockeyLeagueEvent
 import { HockeyLeagueRatingBoard } from "@/components/hockey/HockeyLeagueRatingBoard";
 import { KnockoutBracket } from "@/components/leagues/KnockoutBracket";
 import { LeagueHeader } from "@/components/leagues/LeagueHeader";
+import { LeaguePlayerScoringSection } from "@/components/leagues/LeaguePlayerScoringSection";
 import { MatchList } from "@/components/MatchList";
 import { SportLeagueDateFilter } from "@/components/sport-leagues/SportLeagueDateFilter";
 import { SportLeaguePhaseSelector } from "@/components/sport-leagues/SportLeaguePhaseSelector";
@@ -226,6 +227,16 @@ export async function SportLeaguePage({
             awayBasketball={awayStandings.basketball_standings ?? undefined}
           />
         </ExpandableSection>
+
+        {sportId === HOCKEY_SPORT_ID ? (
+          <LeaguePlayerScoringSection
+            key={`${filters.seasonId}-${filters.phase}`}
+            leagueId={league.id}
+            seasonId={filters.seasonId}
+            sportId={sportId}
+            phase={filters.phase}
+          />
+        ) : null}
 
         <ExpandableSection title="Statystyki ligowe">
           <SportLeagueStatsSection sportId={sportId} stats={statsMap} />

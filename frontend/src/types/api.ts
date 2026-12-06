@@ -276,6 +276,24 @@ export interface LeagueStandingsResponse {
   total_count: number;
 }
 
+export interface LeaguePlayerScoringRow {
+  player_id: number;
+  player_name: string;
+  team_id: number;
+  team_name: string;
+  goals: number;
+  assists: number;
+  points: number;
+}
+
+export interface LeaguePlayerScoringResponse {
+  league_id: number;
+  season_id: number;
+  sport_id: number;
+  rows: LeaguePlayerScoringRow[];
+  total_count: number;
+}
+
 export const FOOTBALL_SPORT_ID = 1;
 export const HOCKEY_SPORT_ID = 2;
 export const BASKETBALL_SPORT_ID = 3;

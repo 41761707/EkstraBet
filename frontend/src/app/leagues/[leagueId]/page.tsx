@@ -4,6 +4,7 @@ import { ExpandableSection } from "@/components/ExpandableSection";
 import { KnockoutBracket } from "@/components/leagues/KnockoutBracket";
 import { LeagueCharacteristicsSection } from "@/components/leagues/LeagueCharacteristicsSection";
 import { LeagueHeader } from "@/components/leagues/LeagueHeader";
+import { LeaguePlayerScoringSection } from "@/components/leagues/LeaguePlayerScoringSection";
 import { LeagueRatingProgressSection } from "@/components/leagues/LeagueRatingProgressSection";
 import { LeagueRoundSelector } from "@/components/leagues/LeagueRoundSelector";
 import { LeagueStandingsSection } from "@/components/leagues/LeagueStandingsSection";
@@ -29,7 +30,7 @@ import type {
   OuBttsStandingRow,
   TraditionalStandingRow,
 } from "@/types/api";
-import { BASKETBALL_SPORT_ID, HOCKEY_SPORT_ID } from "@/types/api";
+import { BASKETBALL_SPORT_ID, FOOTBALL_SPORT_ID, HOCKEY_SPORT_ID } from "@/types/api";
 
 export const dynamic = "force-dynamic";
 
@@ -316,6 +317,15 @@ export default async function LeaguePage({
               embedded
             />
           </ExpandableSection>
+
+          {league.has_player_stats ? (
+            <LeaguePlayerScoringSection
+              key={selectedSeasonId}
+              leagueId={league.id}
+              seasonId={selectedSeasonId}
+              sportId={FOOTBALL_SPORT_ID}
+            />
+          ) : null}
 
           <ProjectedSeasonStandingsSection
             leagueId={league.id}

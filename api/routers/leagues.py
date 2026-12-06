@@ -18,6 +18,8 @@ from api.schemas.league import (
     LeagueSeasonsListResponse,
     LeaguesListResponse,
     LeagueSummary)
+from api.schemas.league_player_scoring import LeaguePlayerScoringResponse
+from api.schemas.league_player_scoring import LeaguePlayerScoringRow
 from api.schemas.match import (
     LeagueMatchesListResponse,
     MatchSummary)
@@ -53,7 +55,10 @@ from backend.repositories.sport_league_repository import (
     BASKETBALL_SPORT_ID,
     HOCKEY_SPORT_ID)
 from backend.services import knockout_bracket_service
+from backend.services import league_player_scoring_service
 from backend.services import league_service, match_service, sport_league_service, standings_service
+from backend.services.league_player_scoring_service import (
+    LeaguePlayerScoringUnavailableError)
 from backend.services.rating_progress_service import NonFootballLeagueError
 from backend.services.rating_progress_service import classify_missing_progress
 from backend.services.rating_progress_service import get_rating_progress
@@ -365,6 +370,52 @@ async def get_league_standings(
             status_code=500,
             detail=(
                 f"Failed to fetch standings for league {league_id}, "
+                f"season {season_id}")) from exc
+
+
+@router.get(
+    "/{league_id}/player-scoring",
+    response_model=LeaguePlayerScoringResponse)
+async def get_league_player_scoring(
+    league_id: int = Path(..., ge=1, description="League ID"),
+    season_id: int = Query(..., ge=1, description="Season ID"),
+    phase: int | None = Query(
+        None,
+        description="100 for regular season, 200 for playoffs")
+) -> LeaguePlayerScoringResponse:
+    """Return season goals, assists and points for one league."""
+    try:
+        payload = league_player_scoring_service.get_league_player_scoring(
+            league_id=league_id,
+            season_id=season_id,
+            phase=phase)
+        if payload is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"League {league_id} not found")
+        rows = [
+            LeaguePlayerScoringRow(**row)
+            for row in payload["rows"]]
+        return LeaguePlayerScoringResponse(
+            league_id=payload["league_id"],
+            season_id=payload["season_id"],
+            sport_id=payload["sport_id"],
+            rows=rows,
+            total_count=payload["total_count"])
+    except LeaguePlayerScoringUnavailableError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error(
+            "Failed to fetch player scoring for league %s season %s: %s",
+            league_id,
+            season_id,
+            exc)
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                f"Failed to fetch player scoring for league {league_id}, "
                 f"season {season_id}")) from exc
 
 
