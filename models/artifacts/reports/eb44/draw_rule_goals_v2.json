@@ -1,0 +1,26 @@
+{
+  "rule": {
+    "type": "draw_band",
+    "p_draw_min": 0.285,
+    "max_home_away_gap": 0.02
+  },
+  "argmax_accuracy": 0.47084130019120457,
+  "matches": 4184,
+  "limits": {
+    "max_accuracy_drop": 0.01,
+    "min_draw_final_share": 0.01
+  },
+  "selected": {
+    "p_draw_min": 0.285,
+    "max_home_away_gap": 0.02,
+    "accuracy": 0.47108030592734224,
+    "accuracy_drop": -0.00023900573613766518,
+    "draw_precision": 0.38461538461538464,
+    "draw_final_share": 0.0124282982791587,
+    "draw_finals": 52
+  },
+  "rejected": null,
+  "model_name": "FOOTBALL_GOALS_POISSON_V2",
+  "window_from": "2026-04-01",
+  "window_to": "2026-09-01"
+}

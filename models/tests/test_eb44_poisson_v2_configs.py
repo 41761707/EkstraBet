@@ -116,7 +116,7 @@ def test_registry_points_poisson_v2_at_the_prediction_config() -> None:
     assert "FOOTBALL_GOALS_POISSON_V1" in raw["models"]
 
 
-def test_gate_spec_adds_goals_v2_without_a_draw_rule() -> None:
+def test_gate_spec_writes_the_tuned_draw_rules() -> None:
     path = (
         REPO_ROOT
         / "models"
@@ -129,5 +129,11 @@ def test_gate_spec_adds_goals_v2_without_a_draw_rule() -> None:
     assert row["role"] == "challenger"
     assert row["families"] == ["result", "btts", "over_25"]
     assert row["config"] == _OFFLINE
-    assert "decision_rule" not in row
-    assert "decision_rule" not in by_label["result_v3"]
+    assert row["decision_rule"] == {
+        "type": "draw_band",
+        "p_draw_min": 0.285,
+        "max_home_away_gap": 0.02}
+    assert by_label["result_v3"]["decision_rule"] == {
+        "type": "draw_band",
+        "p_draw_min": 0.315,
+        "max_home_away_gap": 0.05}
