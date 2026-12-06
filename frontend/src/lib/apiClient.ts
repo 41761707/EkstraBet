@@ -43,6 +43,7 @@ import {
   type PredictionPreviewRequest,
   type PredictionPreviewResponse,
   type PublishTyperMatchesResponse,
+  type LeaguePlayerScoringResponse,
   type RatingMetric,
   type RatingProgressResponse,
   type SeasonProjectionMode,
@@ -222,6 +223,20 @@ export async function getSportTeamHistory(
       season_id: seasonId,
       phase: options?.phase,
       lookback: options?.lookback,
+    },
+  );
+}
+
+export async function getLeaguePlayerScoring(
+  leagueId: number,
+  seasonId: number,
+  phase?: number,
+): Promise<LeaguePlayerScoringResponse> {
+  return fetchViaBff<LeaguePlayerScoringResponse>(
+    `/leagues/${leagueId}/player-scoring`,
+    {
+      season_id: seasonId,
+      phase: typeof phase === "number" ? phase : undefined,
     },
   );
 }
