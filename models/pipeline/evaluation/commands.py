@@ -43,10 +43,13 @@ from models.pipeline.evaluation.candidates import CANDIDATE_ROLES
 from models.pipeline.evaluation.candidates import FAMILY_BTTS
 from models.pipeline.evaluation.candidates import FAMILY_OVER_25
 from models.pipeline.evaluation.candidates import FAMILY_RESULT
+from models.pipeline.evaluation.candidates import GOAL_BUCKET_KEYS
 from models.pipeline.evaluation.candidates import CandidateOutput
 from models.pipeline.evaluation.candidates import align_outputs
-from models.pipeline.evaluation.candidates import family_of_task
 from models.pipeline.evaluation.candidates import load_candidate_output
+from models.pipeline.evaluation.candidates import produced_families
+from models.pipeline.evaluation.draw_rule_tuning import DrawRuleTuningConfig
+from models.pipeline.evaluation.draw_rule_tuning import tune_draw_rule
 from models.pipeline.evaluation.gate import GateThresholds
 from models.pipeline.evaluation.gate import offline_decision
 from models.pipeline.evaluation.gate import recommend
@@ -68,6 +71,7 @@ from models.pipeline.evaluation.segments import SEASON_FORMAT_SPLIT_YEAR
 from models.pipeline.evaluation.segments import SEASON_FORMAT_UNKNOWN
 from models.pipeline.evaluation.segments import league_table
 from models.pipeline.evaluation.segments import season_format_segments
+from models.pipeline.prediction.decision_rules import DrawBandRule
 
 
 _SPEC_KEYS = (
@@ -80,6 +84,11 @@ _SPEC_KEYS = (
     "candidates",
     "output_path")
 _FAMILY_ORDER = (FAMILY_RESULT, FAMILY_BTTS, FAMILY_OVER_25)
+# Rola jest wymagana przez load_candidate_output i nie zmienia rachunku.
+_DRAW_TUNING_ROLE = "challenger"
+# Progi z planu: mecz wyrównany i mecz jednostronny.
+_DRAW_BALANCED_GAP = 0.05
+_DRAW_ONE_SIDED_GAP = 0.20
 _NO_MARKET = "no complete market"
 _NO_PRICE = "no priced selections"
 _NO_COMPARED = "no comparable matches"
@@ -153,6 +162,89 @@ def run_compare_models(args: object) -> dict[str, Any]:
     report = _build_report(spec, loaded)
     _write_report(report, _repo_path(spec["output_path"]))
     return report
+
+
+def run_tune_draw_rule(args: object) -> dict[str, Any]:
+    """Fit a draw-band rule on the training calibration window.
+
+    The frozen test starts at ``date_to`` and is not loaded. The
+    chosen rule is written to ``--output`` only. The training config
+    stays unchanged.
+    """
+    config_path = Path(getattr(args, "config"))
+    loaded = _future_events_config(config_path)
+    _require_result_family(loaded)
+    window_from, window_to = _calibration_window(loaded)
+    tuning = _load_draw_tuning(getattr(args, "tuning_config", None))
+    # date_to treningu jest początkiem zamrożonego testu.
+    scored = load_candidate_output(
+        loaded.model_name,
+        _DRAW_TUNING_ROLE,
+        config_path,
+        window_from,
+        window_to)
+    report = tune_draw_rule(
+        _require_result_matrix(scored),
+        _result_outcomes(
+            scored.frame.home_goals,
+            scored.frame.away_goals),
+        tuning)
+    report["model_name"] = loaded.model_name
+    report["window_from"] = window_from.isoformat()
+    report["window_to"] = window_to.isoformat()
+    _write_report(report, Path(getattr(args, "output")))
+    return report
+
+
+def _future_events_config(path: Path) -> FutureEventsRunConfig:
+    loaded = load_model_config(path)
+    if not isinstance(loaded, FutureEventsRunConfig):
+        raise ValueError(
+            "tune-draw-rule requires a future-event model config")
+    return loaded
+
+
+def _require_result_family(config: FutureEventsRunConfig) -> None:
+    if config.task_type == "result" or "result" in config.derived_families:
+        return
+    raise ValueError(
+        "tune-draw-rule requires task_type='result' "
+        "or derived family 'result'")
+
+
+def _calibration_window(config: FutureEventsRunConfig) -> tuple[date, date]:
+    start = config.split.calibration_from if config.split else None
+    end = config.date_to
+    if start is None or end is None or start >= end:
+        raise ValueError(
+            "tune-draw-rule requires split.calibration_from "
+            "before date_to")
+    return start, end
+
+
+def _load_draw_tuning(path: object) -> DrawRuleTuningConfig:
+    if path is None:
+        return DrawRuleTuningConfig()
+    source = Path(str(path))
+    try:
+        payload = json.loads(source.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Invalid tuning config JSON: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise ValueError("tuning config must be a JSON object")
+    try:
+        return DrawRuleTuningConfig.model_validate(payload)
+    except ValidationError as exc:
+        raise ValueError(f"Invalid tuning config: {exc}") from exc
+
+
+def _require_result_matrix(scored: CandidateOutput) -> np.ndarray:
+    values = scored.families.get(FAMILY_RESULT)
+    if values is None:
+        raise ValueError(
+            f"Candidate {scored.label} did not produce "
+            "the result family")
+    return np.asarray(values, dtype=float)
 
 
 def run_shadow_report(args: object) -> dict[str, Any]:
@@ -325,11 +417,14 @@ def _candidate_row(raw: object, index: int) -> dict[str, Any]:
     config = raw.get("config")
     if not isinstance(config, str) or not config.strip():
         raise ValueError(f"Candidate {label} needs a config path")
-    return {
+    row = {
         "label": label,
         "role": role,
         "families": families,
         "config": config}
+    if "decision_rule" in raw:
+        row["decision_rule"] = raw["decision_rule"]
+    return row
 
 
 def _declared_families(label: str, raw: object) -> list[str]:
@@ -371,8 +466,32 @@ def _load_candidates(spec: dict[str, Any]) -> list[CandidateOutput]:
             row["role"],
             config.config_path or _repo_path(row["config"]),
             spec["test_from"],
-            spec["test_to"]))
+            spec["test_to"],
+            **_decision_rule_kwargs(row)))
     return loaded
+
+
+def _decision_rule_kwargs(row: dict[str, Any]) -> dict[str, Any]:
+    """Pass a spec draw rule only when the candidate sets the field."""
+    if "decision_rule" not in row:
+        return {}
+    return {
+        "decision_rule": _spec_decision_rule(
+            row["label"], row["decision_rule"]),
+        "override_decision_rule": True}
+
+
+def _spec_decision_rule(
+        label: str,
+        raw: object) -> DrawBandRule | None:
+    if raw is None:
+        return None
+    try:
+        return DrawBandRule.model_validate(raw)
+    except ValidationError as exc:
+        raise ValueError(
+            f"Candidate {label} has an invalid decision_rule: {exc}"
+        ) from exc
 
 
 def _checked_config(
@@ -386,8 +505,8 @@ def _checked_config(
         raise ValueError(
             f"Candidate {row['label']} sport_id {loaded.sport_id} "
             f"does not match spec sport_id {spec['sport_id']}")
-    produced = family_of_task(loaded.task_type)
-    if row["families"] != [produced]:
+    produced = produced_families(loaded)
+    if row["families"] != produced:
         raise ValueError(
             f"Candidate {row['label']} declares families "
             f"{row['families']} but the config produces {produced}")
@@ -535,7 +654,8 @@ def _result_metrics(
         "segments": _segments(frame.season_ids, losses, years),
         "market": _market_score(
             probabilities, prices.fair, prices.complete, outcomes, spec),
-        "roi": _priced_roi(finals == outcomes, finals, prices)}
+        "roi": _priced_roi(finals == outcomes, finals, prices),
+        "draw_class": _draw_class(probabilities, outcomes, finals)}
 
 
 def _result_bins(
@@ -549,6 +669,125 @@ def _result_bins(
             probabilities[:, 1], (outcomes == 1).astype(int), edges),
         "a": reliability_table(
             probabilities[:, 2], (outcomes == 2).astype(int), edges)}
+
+
+def _draw_class(
+        probabilities: np.ndarray,
+        outcomes: np.ndarray,
+        finals: np.ndarray) -> dict[str, Any]:
+    """Precision and recall of draw finals, plus p_draw by match balance."""
+    predicted = np.asarray(finals) == 1
+    actual = np.asarray(outcomes) == 1
+    hits = int(np.sum(predicted & actual))
+    predicted_count = int(np.sum(predicted))
+    actual_count = int(np.sum(actual))
+    gap = np.abs(probabilities[:, 0] - probabilities[:, 2])
+    mean_draw = float(np.mean(probabilities[:, 1]))
+    draw_rate = float(np.mean(actual.astype(float)))
+    return {
+        "precision": _share(hits, predicted_count),
+        "recall": _share(hits, actual_count),
+        "final_share": _share(predicted_count, len(outcomes)),
+        "p_draw_deviation": mean_draw - draw_rate,
+        "p_draw_segments": {
+            "balanced": _draw_segment(
+                probabilities, actual, gap < _DRAW_BALANCED_GAP),
+            "one_sided": _draw_segment(
+                probabilities, actual, gap > _DRAW_ONE_SIDED_GAP)}}
+
+
+def _draw_segment(
+        probabilities: np.ndarray,
+        actual: np.ndarray,
+        chosen: np.ndarray) -> dict[str, Any]:
+    """Mean predicted draw share against the observed draw rate."""
+    count = int(np.sum(chosen))
+    if count == 0:
+        return {
+            "n": 0,
+            "mean_p_draw": None,
+            "actual_draw_rate": None,
+            "deviation": None}
+    mean_draw = float(np.mean(probabilities[chosen, 1]))
+    draw_rate = float(np.mean(actual[chosen].astype(float)))
+    return {
+        "n": count,
+        "mean_p_draw": mean_draw,
+        "actual_draw_rate": draw_rate,
+        "deviation": mean_draw - draw_rate}
+
+
+def _share(count: int, total: int) -> float | None:
+    if total == 0:
+        return None
+    return count / total
+
+
+def _poisson_goal_report(
+        item: CandidateOutput) -> dict[str, Any] | None:
+    """Return total-goal and low-score rows for a Poisson candidate."""
+    buckets = item.goal_buckets
+    scores = item.exact_scores
+    if buckets is None and scores is None:
+        return None
+    if buckets is None or scores is None:
+        raise ValueError(
+            f"Candidate {item.label} is missing a goal distribution")
+    _require_goal_columns(item.label, buckets, scores)
+    home = item.frame.home_goals
+    away = item.frame.away_goals
+    return {
+        "goal_distribution": _goal_rows(buckets, home, away),
+        "exact_scores": _exact_score_rows(scores, home, away)}
+
+
+def _require_goal_columns(
+        label: str,
+        buckets: np.ndarray,
+        scores: np.ndarray) -> None:
+    width = len(GOAL_BUCKET_KEYS)
+    if buckets.ndim != 2 or buckets.shape[1] != width:
+        raise ValueError(
+            f"Candidate {label} goal buckets must have shape (n, {width})")
+    if scores.ndim != 2 or scores.shape[1] != 2:
+        raise ValueError(
+            f"Candidate {label} exact scores must have shape (n, 2)")
+
+
+def _goal_rows(
+        buckets: np.ndarray,
+        home_goals: np.ndarray,
+        away_goals: np.ndarray) -> list[dict[str, Any]]:
+    totals = np.asarray(home_goals) + np.asarray(away_goals)
+    rows: list[dict[str, Any]] = []
+    last = len(GOAL_BUCKET_KEYS) - 1
+    for index, key in enumerate(GOAL_BUCKET_KEYS):
+        if index == last:
+            actual = totals >= last
+        else:
+            actual = totals == index
+        rows.append({
+            "goals": key,
+            "model": float(np.mean(buckets[:, index])),
+            "actual": float(np.mean(actual))})
+    return rows
+
+
+def _exact_score_rows(
+        scores: np.ndarray,
+        home_goals: np.ndarray,
+        away_goals: np.ndarray) -> dict[str, dict[str, float]]:
+    home = np.asarray(home_goals)
+    away = np.asarray(away_goals)
+    zero = (home == 0) & (away == 0)
+    one = (home == 1) & (away == 1)
+    return {
+        "0:0": {
+            "model": float(np.mean(scores[:, 0])),
+            "actual": float(np.mean(zero))},
+        "1:1": {
+            "model": float(np.mean(scores[:, 1])),
+            "actual": float(np.mean(one))}}
 
 
 def _binary_metrics(
@@ -566,7 +805,7 @@ def _binary_metrics(
     yes = (probabilities > 0.5).astype(int)
     losses = per_match_log_loss(probabilities, outcomes)
     shares = final_shares(yes, 2)
-    return {
+    metrics = {
         "label": item.label,
         "role": item.role,
         "n": int(len(outcomes)),
@@ -592,6 +831,11 @@ def _binary_metrics(
             spec),
         "roi": _priced_roi(
             yes == outcomes, _binary_selection(yes), prices)}
+    if family == FAMILY_OVER_25:
+        distribution = _poisson_goal_report(item)
+        if distribution is not None:
+            metrics.update(distribution)
+    return metrics
 
 
 def _binary_shares(

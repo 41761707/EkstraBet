@@ -16,6 +16,7 @@ from models.pipeline.core.model_roles import MODEL_STATUS_CHALLENGER
 from models.pipeline.core.model_roles import MODEL_STATUS_CHAMPION
 from models.pipeline.core.model_roles import FamilyRole
 from models.pipeline.core.model_roles import ModelRoles
+from models.pipeline.prediction.decision_rules import DrawBandRule
 from models.pipeline.prediction.lineup_runner import build_lineup_predictors
 from models.pipeline.prediction.lineup_runner import lineup_rating_params
 from models.pipeline.prediction.lineup_runner import persist_lineup_prediction
@@ -26,8 +27,11 @@ def _config(
         model_name: str,
         task_type: str,
         events: dict[str, int],
-        ratings: dict[str, Any] | None = None) -> FutureEventsRunConfig:
-    return FutureEventsRunConfig.model_validate({
+        ratings: dict[str, Any] | None = None,
+        derived_families: list[str] | None = None,
+        decision_rule: dict[str, object] | None = None
+        ) -> FutureEventsRunConfig:
+    payload: dict[str, object] = {
         "model_name": model_name,
         "sport_id": 1,
         "task_type": task_type,
@@ -38,7 +42,12 @@ def _config(
         "output_columns": ["value"],
         "feature_config": {},
         "events": events,
-        "ratings": ratings or {"elo": True}})
+        "ratings": ratings or {"elo": True}}
+    if derived_families:
+        payload["derived_families"] = derived_families
+    if decision_rule is not None:
+        payload["decision_rule"] = decision_rule
+    return FutureEventsRunConfig.model_validate(payload)
 
 
 def _entry(
@@ -48,7 +57,9 @@ def _entry(
         status: str,
         family_id: int,
         events: dict[str, int] | None = None,
-        ratings: dict[str, Any] | None = None) -> LineupEntry:
+        ratings: dict[str, Any] | None = None,
+        derived_families: list[str] | None = None,
+        decision_rule: dict[str, object] | None = None) -> LineupEntry:
     mapped = events or {
         "result_home": 1,
         "result_draw": 2,
@@ -57,7 +68,13 @@ def _entry(
         model_name=model_name,
         model_id=model_id,
         config_path=Path(f"{model_name}.json"),
-        config=_config(model_name, task_type, mapped, ratings),
+        config=_config(
+            model_name,
+            task_type,
+            mapped,
+            ratings,
+            derived_families,
+            decision_rule),
         family_statuses={family_id: status})
 
 
@@ -187,8 +204,9 @@ def test_persist_uses_one_model_id_per_entry() -> None:
             prediction: dict[str, object],
             model_ids: dict[str, int],
             event_ids: dict[str, int],
-            select_finals: bool = False) -> list[object]:
-        del prediction, event_ids, select_finals
+            select_finals: bool = False,
+            result_rule: object = None) -> list[object]:
+        del prediction, event_ids, select_finals, result_rule
         seen.append(dict(model_ids))
         from models.pipeline.core.config import PredictionWriteRow
         model_id = next(iter(model_ids.values()))
@@ -275,3 +293,110 @@ def test_persist_loads_event_families_once_when_omitted() -> None:
             False)
     fetch.assert_called_once()
     assert set(fetch.call_args.args[0]) == {1, 2, 3}
+
+
+def test_persist_points_derived_families_at_the_goals_model() -> None:
+    goals = _entry(
+        "FOOTBALL_GOALS_POISSON_V2",
+        12,
+        "goals_poisson",
+        MODEL_STATUS_CHAMPION,
+        3,
+        events={
+            "over_25": 8,
+            "result_home": 1,
+            "result_draw": 2,
+            "result_away": 3,
+            "btts_yes": 6,
+            "btts_no": 172},
+        derived_families=["result", "btts"])
+    seen: list[dict[str, int]] = []
+
+    def _map(
+            match_id: int,
+            prediction: dict[str, object],
+            model_ids: dict[str, int],
+            event_ids: dict[str, int],
+            select_finals: bool = False,
+            result_rule: object = None) -> list[object]:
+        del prediction, event_ids, select_finals, result_rule
+        seen.append(dict(model_ids))
+        from models.pipeline.core.config import PredictionWriteRow
+        return [PredictionWriteRow(
+            match_id=match_id,
+            model_id=12,
+            event_id=8,
+            value=0.5,
+            is_final=False)]
+
+    roles = ModelRoles(
+        roles=(FamilyRole(
+            12,
+            "FOOTBALL_GOALS_POISSON_V2",
+            3,
+            MODEL_STATUS_CHAMPION),),
+        active_by_model={12: 1})
+    with patch(
+            "models.pipeline.prediction.lineup_runner.map_predictions_to_rows",
+            side_effect=_map), patch(
+            "models.pipeline.prediction.lineup_runner.persist_routed_rows",
+            return_value=(1, 0)):
+        written = persist_lineup_prediction(
+            _matchup(),
+            [(goals, object())],
+            {"FOOTBALL_GOALS_POISSON_V2": {"goals_poisson": {}}},
+            roles,
+            False,
+            event_families={8: 3})
+    assert seen == [{
+        "goals_poisson": 12,
+        "result": 12,
+        "btts": 12}]
+    assert written == {"published": 1, "shadow": 0}
+
+
+def test_persist_passes_the_entry_decision_rule() -> None:
+    rule = {"p_draw_min": 0.31, "max_home_away_gap": 0.08}
+    entry = _entry(
+        "FOOTBALL_RESULT_V3",
+        9,
+        "result",
+        MODEL_STATUS_CHAMPION,
+        1,
+        decision_rule=rule)
+    seen: list[object] = []
+
+    def _map(
+            match_id: int,
+            prediction: dict[str, object],
+            model_ids: dict[str, int],
+            event_ids: dict[str, int],
+            select_finals: bool = False,
+            result_rule: object = None) -> list[object]:
+        del prediction, model_ids, event_ids, select_finals
+        seen.append(result_rule)
+        from models.pipeline.core.config import PredictionWriteRow
+        return [PredictionWriteRow(
+            match_id=match_id,
+            model_id=9,
+            event_id=1,
+            value=0.5,
+            is_final=False)]
+
+    roles = ModelRoles(
+        roles=(FamilyRole(
+            9, "FOOTBALL_RESULT_V3", 1, MODEL_STATUS_CHAMPION),),
+        active_by_model={9: 1})
+    with patch(
+            "models.pipeline.prediction.lineup_runner.map_predictions_to_rows",
+            side_effect=_map), patch(
+            "models.pipeline.prediction.lineup_runner.persist_routed_rows",
+            return_value=(1, 0)):
+        persist_lineup_prediction(
+            _matchup(),
+            [(entry, object())],
+            {"FOOTBALL_RESULT_V3": {"result": {}}},
+            roles,
+            True,
+            event_families={1: 1, 2: 1, 3: 1})
+    assert seen == [DrawBandRule.model_validate(rule)]

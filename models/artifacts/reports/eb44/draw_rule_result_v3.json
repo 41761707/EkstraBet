@@ -1,0 +1,26 @@
+{
+  "rule": {
+    "type": "draw_band",
+    "p_draw_min": 0.315,
+    "max_home_away_gap": 0.05
+  },
+  "argmax_accuracy": 0.4713193116634799,
+  "matches": 4184,
+  "limits": {
+    "max_accuracy_drop": 0.01,
+    "min_draw_final_share": 0.01
+  },
+  "selected": {
+    "p_draw_min": 0.315,
+    "max_home_away_gap": 0.05,
+    "accuracy": 0.47108030592734224,
+    "accuracy_drop": 0.00023900573613766518,
+    "draw_precision": 0.3695652173913043,
+    "draw_final_share": 0.010994263862332695,
+    "draw_finals": 46
+  },
+  "rejected": null,
+  "model_name": "FOOTBALL_RESULT_V3",
+  "window_from": "2026-04-01",
+  "window_to": "2026-09-01"
+}

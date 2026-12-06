@@ -13,6 +13,7 @@ from models.pipeline.core import artifacts
 from models.pipeline.core.artifacts import ARTIFACT_CALIBRATOR_NAME
 from models.pipeline.core.artifacts import ARTIFACT_KERAS_MODEL_NAME
 from models.pipeline.core.artifacts import ARTIFACT_LEAGUE_VOCAB_NAME
+from models.pipeline.core.artifacts import ARTIFACT_META_NAME
 from models.pipeline.core.artifacts import ARTIFACT_SCALER_NAME
 from models.pipeline.core.config import FutureEventsRunConfig
 from models.pipeline.core.config import SequenceBatch
@@ -22,7 +23,14 @@ from models.pipeline.data.match_history_repository import (
     CHAMPIONS_LEAGUE_ID)
 from models.pipeline.data.match_history_repository import (
     fetch_finished_matches)
+from models.pipeline.prediction.decision_rules import DrawBandRule
+from models.pipeline.prediction.decision_rules import apply_rule_to_matrix
+from models.pipeline.prediction.dixon_coles import apply_dixon_coles
+from models.pipeline.prediction.score_matrix import btts_probability
 from models.pipeline.prediction.score_matrix import derive_goal_markets
+from models.pipeline.prediction.score_matrix import full_score_matrix
+from models.pipeline.prediction.score_matrix import goal_markets_from_matrix
+from models.pipeline.prediction.score_matrix import result_probabilities
 from models.pipeline.prediction.score_matrix import score_matrix_from_lambdas
 from models.pipeline.training.calibration import apply_calibration
 from models.pipeline.training.model_inputs import model_inputs
@@ -31,6 +39,8 @@ from models.pipeline.training.model_inputs import model_inputs
 FAMILY_RESULT = "result"
 FAMILY_BTTS = "btts"
 FAMILY_OVER_25 = "over_25"
+# Kolejność kubełków goli w raporcie O/U. Ostatni to 6+.
+GOAL_BUCKET_KEYS = ("0", "1", "2", "3", "4", "5", "6+")
 CANDIDATE_ROLES = frozenset({"champion", "control", "challenger"})
 
 _TASK_FAMILY = {
@@ -61,6 +71,10 @@ class CandidateOutput:
     families: dict[str, np.ndarray]
     result_finals: np.ndarray | None
     expected_goals: np.ndarray | None
+    # Wiersz: prawdopodobieństwa 0, 1, 2, 3, 4, 5 i 6+.
+    goal_buckets: np.ndarray | None = None
+    # Kolumny to 0:0 i 1:1, w tej kolejności.
+    exact_scores: np.ndarray | None = None
 
 
 def family_of_task(task_type: str) -> str:
@@ -70,12 +84,32 @@ def family_of_task(task_type: str) -> str:
     return _TASK_FAMILY[task_type]
 
 
+def produced_families(config: FutureEventsRunConfig) -> list[str]:
+    """Return report families in compare-models order.
+
+    A Poisson model always fills over/under. ``derived_families``
+    add 1X2 and BTTS before that column. The spec must list the
+    same names in this order.
+    """
+    if config.task_type != "goals_poisson":
+        return [family_of_task(config.task_type)]
+    names = [
+        family
+        for family in (FAMILY_RESULT, FAMILY_BTTS)
+        if family in config.derived_families]
+    names.append(FAMILY_OVER_25)
+    return names
+
+
 def load_candidate_output(
         label: str,
         role: str,
         config_path: Path,
         test_from: date,
-        test_to: date) -> CandidateOutput:
+        test_to: date,
+        *,
+        decision_rule: DrawBandRule | None = None,
+        override_decision_rule: bool = False) -> CandidateOutput:
     """Score one saved model on matches in ``[test_from, test_to)``.
 
     ``test_to`` is exclusive because finished-match history uses
@@ -83,6 +117,10 @@ def load_candidate_output(
     matches, including Champions League. Those matches are not
     scored: daily prediction refuses league 42. A missing artifact
     names ``label`` and is reported before any database read.
+
+    ``override_decision_rule`` replaces the config draw rule with
+    ``decision_rule``. ``None`` then keeps argmax. Without the flag
+    the config rule is used.
     """
     if role not in CANDIDATE_ROLES:
         raise ValueError(f"Unknown candidate role {role!r}")
@@ -93,20 +131,24 @@ def load_candidate_output(
         raise ValueError(
             f"Candidate {label} config is not a future-event model")
     config = loaded.model_copy(update={"date_to": test_to})
+    rule = _resolved_rule(
+        config, decision_rule, override_decision_rule, label)
     _require_saved_model(config.artifact_dir, label, config)
     payload = _training_payload(config)
     positions = _score_positions(payload, test_from, label)
     batch = _require_batch(payload, positions)
     values = _predict_rows(config, batch, positions, label)
-    families, finals, expected = _families_from_task(
-        config.task_type, values, config.max_goals, label)
+    families, finals, expected, buckets, scores = _output_columns(
+        config, values, label, rule)
     return CandidateOutput(
         label=label,
         role=role,
         frame=_slice_frame(payload, positions),
         families=families,
         result_finals=finals,
-        expected_goals=expected)
+        expected_goals=expected,
+        goal_buckets=buckets,
+        exact_scores=scores)
 
 
 def align_outputs(
@@ -128,6 +170,211 @@ def align_outputs(
     return [
         _slice_candidate(item, order, index)
         for item, index in zip(rows, indexes)]
+
+
+def _resolved_rule(
+        config: FutureEventsRunConfig,
+        decision_rule: DrawBandRule | None,
+        override: bool,
+        label: str) -> DrawBandRule | None:
+    """Return the spec rule when it overrides, otherwise the config rule."""
+    if override and decision_rule is not None and not isinstance(
+            decision_rule, DrawBandRule):
+        raise TypeError("decision_rule must be a DrawBandRule or None")
+    rule = decision_rule if override else config.decision_rule
+    if rule is not None and not _owns_result(config):
+        raise ValueError(
+            f"Candidate {label} decision_rule requires the result family")
+    return rule
+
+
+def _owns_result(config: FutureEventsRunConfig) -> bool:
+    """Return whether this config is the source of the 1X2 family."""
+    return (
+        config.task_type == "result"
+        or "result" in config.derived_families)
+
+
+def _output_columns(
+        config: FutureEventsRunConfig,
+        values: np.ndarray,
+        label: str,
+        rule: DrawBandRule | None) -> tuple[
+            dict[str, np.ndarray],
+            np.ndarray | None,
+            np.ndarray | None,
+            np.ndarray | None,
+            np.ndarray | None]:
+    """Map network output onto families, finals and Poisson diagnostics."""
+    if config.task_type == "goals_poisson":
+        return _poisson_families(config, values, label, rule)
+    families, finals, expected = _families_from_task(
+        config.task_type, values, config.max_goals, label)
+    if FAMILY_RESULT in families:
+        finals = apply_rule_to_matrix(families[FAMILY_RESULT], rule)
+    return families, finals, expected, None, None
+
+
+def _poisson_families(
+        config: FutureEventsRunConfig,
+        values: np.ndarray,
+        label: str,
+        rule: DrawBandRule | None) -> tuple[
+            dict[str, np.ndarray],
+            np.ndarray | None,
+            np.ndarray,
+            np.ndarray,
+            np.ndarray]:
+    """Build over/under, derived markets and exact-score columns."""
+    rates = _lambda_matrix(values, label)
+    rho = _read_dixon_coles_rho(config)
+    count = rates.shape[0]
+    over = np.empty(count, dtype=float)
+    buckets = np.empty((count, len(GOAL_BUCKET_KEYS)), dtype=float)
+    scores = np.empty((count, 2), dtype=float)
+    result = _empty_result(config, count)
+    btts = _empty_btts(config, count)
+    for index in range(count):
+        _write_poisson_match(
+            index,
+            float(rates[index, 0]),
+            float(rates[index, 1]),
+            config,
+            rho,
+            over,
+            buckets,
+            scores,
+            result,
+            btts)
+    return _pack_poisson(over, result, btts, rates, rule, buckets, scores)
+
+
+def _empty_result(
+        config: FutureEventsRunConfig,
+        count: int) -> np.ndarray | None:
+    if "result" not in config.derived_families:
+        return None
+    return np.empty((count, 3), dtype=float)
+
+
+def _empty_btts(
+        config: FutureEventsRunConfig,
+        count: int) -> np.ndarray | None:
+    if "btts" not in config.derived_families:
+        return None
+    return np.empty(count, dtype=float)
+
+
+def _write_poisson_match(
+        index: int,
+        home: float,
+        away: float,
+        config: FutureEventsRunConfig,
+        rho: float | None,
+        over: np.ndarray,
+        buckets: np.ndarray,
+        scores: np.ndarray,
+        result: np.ndarray | None,
+        btts: np.ndarray | None) -> None:
+    markets, exact = _poisson_markets(home, away, config, rho)
+    over[index] = float(markets["over_25"])
+    buckets[index] = _bucket_row(markets)
+    scores[index, 0] = float(exact[0, 0])
+    scores[index, 1] = float(exact[1, 1])
+    if result is None and btts is None:
+        return
+    derived = _derived_matrix(home, away, config, exact)
+    if result is not None:
+        result[index] = result_probabilities(derived)
+    if btts is not None:
+        btts[index] = btts_probability(derived)
+
+
+def _poisson_markets(
+        home: float,
+        away: float,
+        config: FutureEventsRunConfig,
+        rho: float | None) -> tuple[dict[str, object], np.ndarray]:
+    """Return total markets and the matrix that holds 0:0 and 1:1."""
+    if config.score_model == "dixon_coles":
+        # Jedna macierz DC zasila O/U, rozkład goli i rodziny pochodne.
+        if rho is None:
+            raise KeyError("dixon_coles_rho")
+        matrix = apply_dixon_coles(
+            full_score_matrix(home, away), home, away, rho)
+        return goal_markets_from_matrix(matrix), matrix
+    # V1 liczy O/U z sumy lambd. Macierz złożona zostaje dla 0:0 i 1:1.
+    matrix = score_matrix_from_lambdas(home, away, config.max_goals)
+    return derive_goal_markets(matrix, home, away), matrix
+
+
+def _derived_matrix(
+        home: float,
+        away: float,
+        config: FutureEventsRunConfig,
+        exact: np.ndarray) -> np.ndarray:
+    """Return the matrix used for 1X2 and BTTS."""
+    if config.score_model == "dixon_coles":
+        return exact
+    # Predyktor pary bierze pełną macierz, nie złożoną siatkę O/U.
+    return full_score_matrix(home, away)
+
+
+def _bucket_row(markets: dict[str, object]) -> np.ndarray:
+    raw = markets["total_buckets"]
+    if not isinstance(raw, dict):
+        raise ValueError("total_buckets must be a mapping")
+    return np.array(
+        [float(raw[key]) for key in GOAL_BUCKET_KEYS], dtype=float)
+
+
+def _pack_poisson(
+        over: np.ndarray,
+        result: np.ndarray | None,
+        btts: np.ndarray | None,
+        rates: np.ndarray,
+        rule: DrawBandRule | None,
+        buckets: np.ndarray,
+        scores: np.ndarray) -> tuple[
+            dict[str, np.ndarray],
+            np.ndarray | None,
+            np.ndarray,
+            np.ndarray,
+            np.ndarray]:
+    families: dict[str, np.ndarray] = {
+        FAMILY_OVER_25: np.clip(over, 0.0, 1.0)}
+    finals = None
+    if result is not None:
+        families[FAMILY_RESULT] = result
+        finals = apply_rule_to_matrix(result, rule)
+    if btts is not None:
+        families[FAMILY_BTTS] = btts
+    expected = rates[:, 0] + rates[:, 1]
+    return families, finals, expected, buckets, scores
+
+
+def _read_dixon_coles_rho(
+        config: FutureEventsRunConfig) -> float | None:
+    """Return artifact rho, or None for independent Poisson."""
+    if config.score_model != "dixon_coles":
+        return None
+    meta = artifacts.load_meta(config.artifact_dir)
+    if "dixon_coles_rho" not in meta:
+        raise KeyError("dixon_coles_rho")
+    return float(meta["dixon_coles_rho"])
+
+
+def _lambda_matrix(values: np.ndarray, label: str) -> np.ndarray:
+    """Return non-negative lambdas with shape ``(n, 2)``."""
+    rates = np.asarray(values, dtype=float)
+    if rates.ndim == 1:
+        rates = rates.reshape(1, -1)
+    if rates.ndim != 2 or rates.shape[1] != 2 or rates.shape[0] == 0:
+        raise ValueError(
+            f"Candidate {label} must output shape (n, 2) lambdas")
+    if not np.isfinite(rates).all():
+        raise ValueError(f"Candidate {label} returned non-finite lambdas")
+    return np.maximum(rates, 0.0)
 
 
 def _families_from_task(
@@ -167,15 +414,29 @@ def _require_saved_model(
     vocab_ready = not needs_vocab or vocab_file.is_file()
     calibrator_ready = not needs_calibrator or calibrator_file.is_file()
     temperature_ready = _calibration_meta_ready(directory, config)
+    needs_rho = config.score_model == "dixon_coles"
+    meta_file = directory / ARTIFACT_META_NAME
+    rho_ready = not needs_rho or meta_file.is_file()
     if (
             model_file.is_file()
             and scaler_file.is_file()
             and vocab_ready
             and calibrator_ready
-            and temperature_ready):
+            and temperature_ready
+            and rho_ready):
+        _reject_missing_rho(directory, needs_rho)
         return
     raise FileNotFoundError(
         f"Candidate {label} is missing an artifact in {directory}")
+
+
+def _reject_missing_rho(directory: Path, needs_rho: bool) -> None:
+    """Raise when a Dixon-Coles artifact has no saved rho."""
+    if not needs_rho:
+        return
+    meta = artifacts.load_meta(directory)
+    if "dixon_coles_rho" not in meta:
+        raise KeyError("dixon_coles_rho")
 
 
 def _calibration_meta_ready(
@@ -283,11 +544,16 @@ def _predict_rows(
     league_ids = None
     if batch.league_ids is not None:
         league_ids = batch.league_ids[positions]
+    # Składanie pola po polu gubi kotwicę, a sieć V2 ma ją jako wejście.
+    log_anchor = None
+    if batch.log_anchor is not None:
+        log_anchor = batch.log_anchor[positions]
     window = SequenceBatch(
         X_home=batch.X_home[positions],
         X_away=batch.X_away[positions],
         X_static=scaler.transform(batch.X_static[positions]),
-        league_ids=league_ids)
+        league_ids=league_ids,
+        log_anchor=log_anchor)
     values = np.asarray(model.predict(
         model_inputs(window, config, league_vocab),
         verbose=0), dtype=float)
@@ -365,15 +631,7 @@ def _over_and_expected(
         values: np.ndarray,
         max_goals: int,
         label: str) -> tuple[np.ndarray, np.ndarray]:
-    rates = np.asarray(values, dtype=float)
-    if rates.ndim == 1:
-        rates = rates.reshape(1, -1)
-    if rates.ndim != 2 or rates.shape[1] != 2 or rates.shape[0] == 0:
-        raise ValueError(
-            f"Candidate {label} must output shape (n, 2) lambdas")
-    if not np.isfinite(rates).all():
-        raise ValueError(f"Candidate {label} returned non-finite lambdas")
-    rates = np.maximum(rates, 0.0)
+    rates = _lambda_matrix(values, label)
     over = np.empty(rates.shape[0], dtype=float)
     for index in range(rates.shape[0]):
         home = float(rates[index, 0])
@@ -404,6 +662,10 @@ def _check_widths(output: CandidateOutput) -> None:
         columns.append(output.result_finals)
     if output.expected_goals is not None:
         columns.append(output.expected_goals)
+    if output.goal_buckets is not None:
+        columns.append(output.goal_buckets)
+    if output.exact_scores is not None:
+        columns.append(output.exact_scores)
     columns.extend([
         output.frame.league_ids,
         output.frame.season_ids,
@@ -437,7 +699,9 @@ def _slice_candidate(
             name: values[positions]
             for name, values in output.families.items()},
         result_finals=_slice_optional(output.result_finals, positions),
-        expected_goals=_slice_optional(output.expected_goals, positions))
+        expected_goals=_slice_optional(output.expected_goals, positions),
+        goal_buckets=_slice_optional(output.goal_buckets, positions),
+        exact_scores=_slice_optional(output.exact_scores, positions))
 
 
 def _slice_optional(

@@ -24,7 +24,13 @@ from models.pipeline.core.registry import get_feature_builder
 from models.pipeline.data.shared_history_context import FeatureSignature
 from models.pipeline.data.shared_history_context import SharedHistoryContext
 from models.pipeline.data.shared_history_context import feature_signature
+from models.pipeline.prediction.dixon_coles import apply_dixon_coles
+from models.pipeline.prediction.score_matrix import btts_probability
 from models.pipeline.prediction.score_matrix import derive_goal_markets
+from models.pipeline.prediction.score_matrix import fold_score_matrix
+from models.pipeline.prediction.score_matrix import full_score_matrix
+from models.pipeline.prediction.score_matrix import goal_markets_from_matrix
+from models.pipeline.prediction.score_matrix import result_probabilities
 from models.pipeline.prediction.score_matrix import score_matrix_from_lambdas
 from models.pipeline.prediction.score_matrix import top_exact_scores
 from models.pipeline.training.calibration import apply_calibration
@@ -96,6 +102,46 @@ def _require_at_least_one_config(
             "At least one of result, BTTS, or goals config is required")
 
 
+def _reject_duplicate_derived_family(
+        result_config: FutureEventsRunConfig | None,
+        btts_config: FutureEventsRunConfig | None,
+        goals_config: FutureEventsRunConfig | None) -> None:
+    """One family is either a dedicated model or derived from goals."""
+    if goals_config is None:
+        return
+    families = goals_config.derived_families
+    if result_config is not None and "result" in families:
+        raise ValueError("result family configured twice")
+    if btts_config is not None and "btts" in families:
+        raise ValueError("btts family configured twice")
+
+
+def _require_dixon_coles_rho(
+        config: FutureEventsRunConfig | None,
+        meta: dict[str, Any] | None) -> None:
+    """Fail before Keras load when a Dixon-Coles artifact has no rho."""
+    if config is None or config.score_model != "dixon_coles":
+        return
+    # load_meta zwraca {} przy braku pliku. V2 ma paść jawnie.
+    meta_path = Path(config.artifact_dir) / artifacts.ARTIFACT_META_NAME
+    if not meta_path.is_file():
+        raise FileNotFoundError(
+            f"Dixon-Coles meta is missing: {meta_path}")
+    if meta is None or "dixon_coles_rho" not in meta:
+        raise KeyError("dixon_coles_rho")
+
+
+def _loaded_dixon_coles_rho(
+        config: FutureEventsRunConfig,
+        meta: dict[str, Any] | None) -> float | None:
+    """Return artifact rho, or None when the model is independent Poisson."""
+    if config.score_model != "dixon_coles":
+        return None
+    if meta is None or "dixon_coles_rho" not in meta:
+        raise KeyError("dixon_coles_rho")
+    return float(meta["dixon_coles_rho"])
+
+
 def _league_vocab_for(
         config: FutureEventsRunConfig | None) -> list[int] | None:
     """Load the league vocabulary when the family uses an embedding."""
@@ -140,6 +186,10 @@ def load_future_models(
     result_meta, result_calibrator = _family_calibration(result_config)
     btts_meta, btts_calibrator = _family_calibration(btts_config)
     goals_meta, goals_calibrator = _family_calibration(goals_config)
+    # Ten sam strażnik, gdy 1X2 albo BTTS idzie z osobnego Poissona.
+    _require_dixon_coles_rho(result_config, result_meta)
+    _require_dixon_coles_rho(btts_config, btts_meta)
+    _require_dixon_coles_rho(goals_config, goals_meta)
     return LoadedFutureModels(
         result_model=(
             artifacts.load_keras_model_artifact(result_config.artifact_dir)
@@ -229,11 +279,13 @@ def _default_feature_provider(
 def _scaled_batch(batch: SequenceBatch, scaler: Any | None) -> SequenceBatch:
     if scaler is None:
         return batch
+    # Kotwica ligowa nie jest statyką, więc skaler jej nie zmienia.
     return SequenceBatch(
         X_home=batch.X_home,
         X_away=batch.X_away,
         X_static=scaler.transform(batch.X_static),
-        league_ids=batch.league_ids)
+        league_ids=batch.league_ids,
+        log_anchor=batch.log_anchor)
 
 
 def _predict_array(
@@ -254,11 +306,16 @@ def _slice_sequence_batch(
     league_ids = None
     if batch.league_ids is not None:
         league_ids = batch.league_ids[start:end]
+    # Cięcie musi objąć kotwicę, inaczej wejście sieci zgubi wiersze.
+    log_anchor = None
+    if batch.log_anchor is not None:
+        log_anchor = batch.log_anchor[start:end]
     return SequenceBatch(
         X_home=batch.X_home[start:end],
         X_away=batch.X_away[start:end],
         X_static=batch.X_static[start:end],
-        league_ids=league_ids)
+        league_ids=league_ids,
+        log_anchor=log_anchor)
 
 
 def _reshape_goal_rates(values: np.ndarray, batch_size: int) -> np.ndarray:
@@ -316,6 +373,8 @@ class FutureEventsPredictor:
             feature_provider: FeatureProvider | None = None) -> None:
         _require_at_least_one_config(
             result_config, btts_config, goals_config)
+        _reject_duplicate_derived_family(
+            result_config, btts_config, goals_config)
         self.result_config = result_config
         self.btts_config = btts_config
         self.goals_config = goals_config
@@ -351,8 +410,11 @@ class FutureEventsPredictor:
             payload["btts"] = self._predict_btts(
                 matchup, cache=cache, context=context)
         if self.goals_config is not None:
-            payload["goals_poisson"] = self._predict_goals(
+            goals, matrix_full = self._predict_goals(
                 matchup, cache=cache, context=context)
+            payload["goals_poisson"] = goals
+            payload.update(_derived_predictions(
+                matrix_full, self.goals_config))
         return payload
 
     def predict_batch(
@@ -440,6 +502,14 @@ class FutureEventsPredictor:
             raise RuntimeError("Result model is not configured")
         batch = self._batch_for(
             matchup, self.result_config, cache=cache, context=context)
+        if self.result_config.task_type == "goals_poisson":
+            return _result_from_matrix(_poisson_full_matrix(
+                self.models.result_model,
+                self.models.result_scaler,
+                self.result_config,
+                self.models.result_league_vocab,
+                self.models.result_meta,
+                batch))
         values = _family_probabilities(
             _predict_array(
                 self.models.result_model,
@@ -465,6 +535,14 @@ class FutureEventsPredictor:
             raise RuntimeError("BTTS model is not configured")
         batch = self._batch_for(
             matchup, self.btts_config, cache=cache, context=context)
+        if self.btts_config.task_type == "goals_poisson":
+            return _btts_from_matrix(_poisson_full_matrix(
+                self.models.btts_model,
+                self.models.btts_scaler,
+                self.btts_config,
+                self.models.btts_league_vocab,
+                self.models.btts_meta,
+                batch))
         values = _family_probabilities(
             _predict_array(
                 self.models.btts_model,
@@ -484,27 +562,62 @@ class FutureEventsPredictor:
             matchup: MatchupInput,
             *,
             cache: FeatureCache,
-            context: SharedHistoryContext | None) -> GoalsPoissonPrediction:
+            context: SharedHistoryContext | None
+            ) -> tuple[GoalsPoissonPrediction, np.ndarray]:
         if self.goals_config is None:
             raise RuntimeError("Goals model is not configured")
         batch = self._batch_for(
             matchup, self.goals_config, cache=cache, context=context)
         rates = self.predict_goal_rates(batch)[0]
-        return _goals_prediction(rates, self.goals_config)
+        rho = _loaded_dixon_coles_rho(
+            self.goals_config, self.models.goals_meta)
+        return _goals_outputs(rates, self.goals_config, rho)
 
 
-def _goals_prediction(
-        rates: np.ndarray,
-        config: FutureEventsRunConfig) -> GoalsPoissonPrediction:
+def _poisson_full_matrix(
+        model: Any,
+        scaler: Any | None,
+        config: FutureEventsRunConfig,
+        league_vocab: list[int] | None,
+        meta: dict[str, Any] | None,
+        batch: SequenceBatch) -> np.ndarray:
+    """Return the unfolded score matrix for one Poisson slot."""
+    scaled = _scaled_batch(batch, scaler)
+    rates = _reshape_goal_rates(
+        _predict_array(model, scaled, config, league_vocab),
+        int(scaled.X_home.shape[0]))
+    rho = _loaded_dixon_coles_rho(config, meta)
+    _stored, matrix = _goals_outputs(rates[0], config, rho)
+    return matrix
+
+
+def _result_from_matrix(matrix: np.ndarray) -> ResultPrediction:
+    """Read 1X2 from a score matrix."""
+    home, draw, away = result_probabilities(matrix)
+    return ResultPrediction(p_home=home, p_draw=draw, p_away=away)
+
+
+def _btts_from_matrix(matrix: np.ndarray) -> BttsPrediction:
+    """Read BTTS from a score matrix."""
+    yes = btts_probability(matrix)
+    return BttsPrediction(p_yes=yes, p_no=1.0 - yes)
+
+
+def _lambda_pair(rates: np.ndarray) -> tuple[float, float]:
+    """Return non-negative home and away lambdas."""
     flattened = np.asarray(rates, dtype=float).reshape(-1)
     if flattened.size != 2:
         raise ValueError("Poisson model must output two lambdas")
-    lambda_home = max(float(flattened[0]), 0.0)
-    lambda_away = max(float(flattened[1]), 0.0)
-    matrix = score_matrix_from_lambdas(
-        lambda_home, lambda_away, config.max_goals)
-    markets = derive_goal_markets(
-        matrix, lambda_home, lambda_away)
+    return max(float(flattened[0]), 0.0), max(float(flattened[1]), 0.0)
+
+
+def _goals_record(
+        lambda_home: float,
+        lambda_away: float,
+        matrix: np.ndarray,
+        markets: dict[str, object],
+        scores: list[tuple[str, float]],
+        rho: float | None) -> GoalsPoissonPrediction:
     return GoalsPoissonPrediction(
         lambda_home=lambda_home,
         lambda_away=lambda_away,
@@ -512,10 +625,90 @@ def _goals_prediction(
         total_buckets=markets["total_buckets"],
         over_25=float(markets["over_25"]),
         under_25=float(markets["under_25"]),
-        top_exact_scores=top_exact_scores(
+        top_exact_scores=scores,
+        dixon_coles_rho=rho)
+
+
+def _independent_goals(
+        lambda_home: float,
+        lambda_away: float,
+        config: FutureEventsRunConfig) -> GoalsPoissonPrediction:
+    matrix = score_matrix_from_lambdas(
+        lambda_home, lambda_away, config.max_goals)
+    markets = derive_goal_markets(matrix, lambda_home, lambda_away)
+    return _goals_record(
+        lambda_home,
+        lambda_away,
+        matrix,
+        markets,
+        top_exact_scores(
             matrix,
             config.top_exact_scores,
-            config.max_goals))
+            config.max_goals),
+        None)
+
+
+def _dixon_coles_matrix(
+        lambda_home: float,
+        lambda_away: float,
+        rho: float | None) -> np.ndarray:
+    if rho is None:
+        raise KeyError("dixon_coles_rho")
+    return apply_dixon_coles(
+        full_score_matrix(lambda_home, lambda_away),
+        lambda_home,
+        lambda_away,
+        rho)
+
+
+def _goals_outputs(
+        rates: np.ndarray,
+        config: FutureEventsRunConfig,
+        rho: float | None) -> tuple[GoalsPoissonPrediction, np.ndarray]:
+    """Return the stored prediction and the unfolded score matrix."""
+    lambda_home, lambda_away = _lambda_pair(rates)
+    if config.score_model == "independent":
+        prediction = _independent_goals(lambda_home, lambda_away, config)
+        return prediction, full_score_matrix(lambda_home, lambda_away)
+    full = _dixon_coles_matrix(lambda_home, lambda_away, rho)
+    folded = fold_score_matrix(full, config.max_goals)
+    markets = goal_markets_from_matrix(full)
+    prediction = _goals_record(
+        lambda_home,
+        lambda_away,
+        folded,
+        markets,
+        top_exact_scores(
+            folded,
+            config.top_exact_scores,
+            config.max_goals),
+        rho)
+    return prediction, full
+
+
+def _goals_prediction(
+        rates: np.ndarray,
+        config: FutureEventsRunConfig,
+        rho: float | None) -> GoalsPoissonPrediction:
+    prediction, _matrix = _goals_outputs(rates, config, rho)
+    return prediction
+
+
+def _derived_predictions(
+        matrix_full: np.ndarray,
+        config: FutureEventsRunConfig) -> dict[str, object]:
+    """Build result and BTTS rows requested by the goals config."""
+    payload: dict[str, object] = {}
+    if "result" in config.derived_families:
+        home, draw, away = result_probabilities(matrix_full)
+        payload["result"] = ResultPrediction(
+            p_home=home,
+            p_draw=draw,
+            p_away=away)
+    if "btts" in config.derived_families:
+        yes = btts_probability(matrix_full)
+        payload["btts"] = BttsPrediction(p_yes=yes, p_no=1.0 - yes)
+    return payload
 
 
 def predict_pair(

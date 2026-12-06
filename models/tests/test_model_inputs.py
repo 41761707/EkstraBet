@@ -90,6 +90,79 @@ def test_model_inputs_appends_league_index_for_embedding() -> None:
     assert inputs[3].reshape(-1).tolist() == [3, 0, 1]
 
 
+def _goals_payload(**overrides: object) -> dict[str, object]:
+    return _payload(
+        task_type="goals_poisson",
+        output_columns=["lambda_home", "lambda_away"],
+        **overrides)
+
+
+def test_goal_anchor_requires_poisson_and_context() -> None:
+    with pytest.raises(ValidationError, match="goals_poisson"):
+        FutureEventsRunConfig.model_validate(
+            _payload(goal_anchor=True))
+    with pytest.raises(ValidationError, match="context_params"):
+        FutureEventsRunConfig.model_validate(
+            _goals_payload(goal_anchor=True))
+    anchored = FutureEventsRunConfig.model_validate(
+        _goals_payload(goal_anchor=True, context_params={}))
+    assert anchored.goal_anchor is True
+    assert anchored.max_log_deviation == 1.5
+    with pytest.raises(ValidationError):
+        FutureEventsRunConfig.model_validate(_goals_payload(
+            goal_anchor=True,
+            context_params={},
+            max_log_deviation=0))
+
+
+def test_model_inputs_appends_log_anchor_last() -> None:
+    config = FutureEventsRunConfig.model_validate(
+        _goals_payload(goal_anchor=True, context_params={}))
+    base = _batch()
+    anchor = np.array([[0.2, 0.3], [0.4, 0.5], [0.6, 0.7]])
+    batch = SequenceBatch(
+        base.X_home,
+        base.X_away,
+        base.X_static,
+        None,
+        anchor)
+    inputs = model_inputs(batch, config, None)
+    assert len(inputs) == 4
+    assert inputs[3] is batch.log_anchor
+    plain = FutureEventsRunConfig.model_validate(_payload())
+    assert len(model_inputs(batch, plain, None)) == 3
+    embedded = FutureEventsRunConfig.model_validate(_goals_payload(
+        goal_anchor=True,
+        context_params={},
+        league_embedding_dim=4))
+    with_league = SequenceBatch(
+        base.X_home,
+        base.X_away,
+        base.X_static,
+        np.array([1, 2, 3]),
+        anchor)
+    inputs = model_inputs(with_league, embedded, [1, 2, 3])
+    assert len(inputs) == 5
+    assert inputs[3].reshape(-1).tolist() == [1, 2, 3]
+    assert inputs[4] is with_league.log_anchor
+    with pytest.raises(ValueError, match="log_anchor"):
+        model_inputs(_batch(), config, None)
+
+
+def test_sequence_batch_checks_log_anchor_shape() -> None:
+    home = np.zeros((2, 1, 1))
+    away = np.zeros((2, 1, 1))
+    static = np.zeros((2, 1))
+    SequenceBatch(home, away, static, None, np.zeros((2, 2)))
+    with pytest.raises(ValueError, match="shape"):
+        SequenceBatch(home, away, static, None, np.zeros((2, 1)))
+    with pytest.raises(ValueError, match="length"):
+        SequenceBatch(home, away, static, None, np.zeros((1, 2)))
+    with pytest.raises(ValueError, match="numpy array"):
+        SequenceBatch(
+            home, away, static, None, [[0.0, 0.0], [1.0, 1.0]])
+
+
 def test_model_inputs_requires_vocab_and_league_ids() -> None:
     config = FutureEventsRunConfig.model_validate(
         _payload(league_embedding_dim=4))

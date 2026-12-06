@@ -267,11 +267,16 @@ def _slice_batch(batch: SequenceBatch, indexes: np.ndarray) -> SequenceBatch:
     league_ids = None
     if batch.league_ids is not None:
         league_ids = batch.league_ids[indexes]
+    log_anchor = None
+    if batch.log_anchor is not None:
+        log_anchor = batch.log_anchor[indexes]
+    # Opcjonalne kolumny idą z oknem, inaczej kotwica ginie przed fit.
     return SequenceBatch(
         X_home=batch.X_home[indexes],
         X_away=batch.X_away[indexes],
         X_static=batch.X_static[indexes],
-        league_ids=league_ids)
+        league_ids=league_ids,
+        log_anchor=log_anchor)
 
 
 @dataclass(frozen=True)
@@ -361,7 +366,8 @@ def _scale_static_batch(
         batch.X_home,
         batch.X_away,
         scaler.transform(batch.X_static),
-        batch.league_ids)
+        batch.league_ids,
+        batch.log_anchor)
 
 
 def _scale_holdout(
@@ -376,7 +382,8 @@ def _scale_holdout(
                 train_batch.X_home,
                 train_batch.X_away,
                 scaled,
-                train_batch.league_ids),
+                train_batch.league_ids,
+                train_batch.log_anchor),
             None,
             scaler)
     train_scaled, validation_scaled, scaler = _scale_static(
@@ -496,12 +503,14 @@ def _scale_static(
             train_batch.X_home,
             train_batch.X_away,
             train_static,
-            train_batch.league_ids),
+            train_batch.league_ids,
+            train_batch.log_anchor),
         SequenceBatch(
             validation_batch.X_home,
             validation_batch.X_away,
             validation_static,
-            validation_batch.league_ids),
+            validation_batch.league_ids,
+            validation_batch.log_anchor),
         scaler)
 
 
@@ -671,7 +680,8 @@ class LstmTrainer(Trainer):
             val_batch.X_home,
             val_batch.X_away,
             scaler.transform(val_batch.X_static),
-            val_batch.league_ids)
+            val_batch.league_ids,
+            val_batch.log_anchor)
         model = artifacts.load_keras_model_artifact(config.artifact_dir)
         probabilities = np.asarray(model.predict(
             model_inputs(

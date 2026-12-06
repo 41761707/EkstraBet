@@ -13,6 +13,7 @@ import numpy as np
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from backend.config import REPO_ROOT
+from models.pipeline.prediction.decision_rules import DrawBandRule
 
 
 def _resolve_artifact_dir(value: Any) -> Path:
@@ -165,6 +166,52 @@ def _static_column_needs_context(column: str) -> bool:
     return "_ctx_" in column
 
 
+_RESULT_EVENT_KEYS = ("result_home", "result_draw", "result_away")
+_BTTS_EVENT_KEYS = ("btts_yes", "btts_no")
+
+
+def _validate_derived_families(
+        task_type: str,
+        families: list[str],
+        events: dict[str, int | str]) -> None:
+    """Require a Poisson task and the event keys of each derived family."""
+    if not families:
+        return
+    if task_type != "goals_poisson":
+        raise ValueError(
+            "derived_families requires task_type='goals_poisson'")
+    if "result" in families:
+        _require_event_keys(events, "result", _RESULT_EVENT_KEYS)
+    if "btts" in families:
+        _require_event_keys(events, "btts", _BTTS_EVENT_KEYS)
+
+
+def _validate_decision_rule(
+        task_type: str,
+        families: list[str],
+        rule: DrawBandRule | None) -> None:
+    """Allow a draw rule only on the config that owns 1X2."""
+    if rule is None:
+        return
+    if task_type == "result" or "result" in families:
+        return
+    raise ValueError(
+        "decision_rule requires task_type='result' "
+        "or derived family 'result'")
+
+
+def _require_event_keys(
+        events: dict[str, int | str],
+        family: str,
+        required: tuple[str, ...]) -> None:
+    missing = [key for key in required if key not in events]
+    if not missing:
+        return
+    joined = ", ".join(missing)
+    raise ValueError(
+        f"derived family '{family}' requires events {joined}")
+
+
 class FutureEventsRunConfig(ModelRunConfig):
     """Configuration for result, BTTS, or Poisson future-event runs."""
 
@@ -191,6 +238,12 @@ class FutureEventsRunConfig(ModelRunConfig):
     calibration: Literal[
         "none", "temperature", "temperature_isotonic"] = "none"
     context_params: FootballContextParams | None = None
+    goal_anchor: bool = False
+    max_log_deviation: float = Field(default=1.5, gt=0.0)
+    # Niezależny Poisson zostaje domyślny. Rho jest dla V2.
+    score_model: Literal["independent", "dixon_coles"] = "independent"
+    derived_families: list[Literal["result", "btts"]] = Field(default_factory=list)
+    decision_rule: DrawBandRule | None = None
 
     @model_validator(mode="after")
     def _validate_chrono_split(self) -> FutureEventsRunConfig:
@@ -231,6 +284,30 @@ class FutureEventsRunConfig(ModelRunConfig):
             raise ValueError(
                 "static feature columns containing '_ctx_' "
                 "require context_params")
+        if self.goal_anchor and self.task_type != "goals_poisson":
+            raise ValueError(
+                "goal_anchor requires task_type='goals_poisson'")
+        if self.goal_anchor and self.context_params is None:
+            raise ValueError("goal_anchor requires context_params")
+        _validate_derived_families(
+            self.task_type,
+            list(self.derived_families),
+            self.events)
+        _validate_decision_rule(
+            self.task_type,
+            list(self.derived_families),
+            self.decision_rule)
+        if self.score_model != "dixon_coles":
+            return self
+        if self.task_type != "goals_poisson":
+            raise ValueError(
+                "score_model='dixon_coles' requires "
+                "task_type='goals_poisson'")
+        calibration_from = (
+            self.split.calibration_from if self.split else None)
+        if calibration_from is None:
+            raise ValueError(
+                "dixon_coles requires split.calibration_from")
         return self
 
 
@@ -265,12 +342,14 @@ class MatchupInput(BaseModel):
 
 @dataclass(frozen=True)
 class SequenceBatch:
-    """Dual team sequences and static matchup features."""
+    """Dual team sequences, static features and an optional log-anchor."""
 
     X_home: np.ndarray
     X_away: np.ndarray
     X_static: np.ndarray
     league_ids: np.ndarray | None = None
+    # Log średniej ligowej gospodarza i gościa, obok statyk.
+    log_anchor: np.ndarray | None = None
 
     def __post_init__(self) -> None:
         if self.X_home.ndim != 3 or self.X_away.ndim != 3:
@@ -284,15 +363,23 @@ class SequenceBatch:
         }
         if len(batch_sizes) != 1:
             raise ValueError("All sequence batch inputs must have equal size")
-        if self.league_ids is None:
+        if self.league_ids is not None:
+            if not isinstance(self.league_ids, np.ndarray):
+                raise ValueError("league_ids must be a numpy array")
+            if self.league_ids.ndim != 1:
+                raise ValueError("league_ids must be one-dimensional")
+            if self.league_ids.shape[0] != self.X_home.shape[0]:
+                raise ValueError(
+                    "league_ids length must match the sequence batch size")
+        if self.log_anchor is None:
             return
-        if not isinstance(self.league_ids, np.ndarray):
-            raise ValueError("league_ids must be a numpy array")
-        if self.league_ids.ndim != 1:
-            raise ValueError("league_ids must be one-dimensional")
-        if self.league_ids.shape[0] != self.X_home.shape[0]:
+        if not isinstance(self.log_anchor, np.ndarray):
+            raise ValueError("log_anchor must be a numpy array")
+        if self.log_anchor.ndim != 2 or self.log_anchor.shape[1] != 2:
+            raise ValueError("log_anchor must have shape (n, 2)")
+        if self.log_anchor.shape[0] != self.X_home.shape[0]:
             raise ValueError(
-                "league_ids length must match the sequence batch size")
+                "log_anchor length must match the sequence batch size")
 
 
 @dataclass(frozen=True)
@@ -314,7 +401,7 @@ class BttsPrediction:
 
 @dataclass(frozen=True)
 class GoalsPoissonPrediction:
-    """Poisson lambdas and derived score and goal markets."""
+    """Poisson lambdas, score markets and an optional Dixon-Coles rho."""
 
     lambda_home: float
     lambda_away: float
@@ -323,6 +410,7 @@ class GoalsPoissonPrediction:
     over_25: float
     under_25: float
     top_exact_scores: list[tuple[str, float]]
+    dixon_coles_rho: float | None = None
 
 
 @dataclass(frozen=True)

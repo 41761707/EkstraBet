@@ -506,6 +506,33 @@ def context_state_for(
     return state
 
 
+# Logarytm zera albo ujemnej średniej nie jest wejściem sieci.
+_LOG_ANCHOR_GOAL_FLOOR = 0.05
+
+
+def _log_anchor_row(values: dict[str, float] | None) -> np.ndarray:
+    """Return log home and away league-average goals.
+
+    Values at or below the floor use the floor, so a quiet league
+    cannot send a non-finite log into the network.
+    """
+    if values is None:
+        raise ValueError(
+            "context features are required when goal_anchor is true")
+    home_key = "league_ctx_home_goals"
+    away_key = "league_ctx_away_goals"
+    if home_key not in values or away_key not in values:
+        raise ValueError(
+            "goal_anchor requires league_ctx_home_goals and "
+            "league_ctx_away_goals from context state")
+    raw = np.array(
+        [float(values[home_key]), float(values[away_key])],
+        dtype=np.float64)
+    if not np.all(np.isfinite(raw)):
+        raise ValueError("league goal anchors must be finite")
+    return np.log(np.maximum(raw, _LOG_ANCHOR_GOAL_FLOOR))
+
+
 def _sample_context_values(
         state: FootballContextState | None,
         row: pd.Series) -> dict[str, float] | None:
@@ -567,6 +594,7 @@ class FutureEventsFeatureBuilder:
         labels: list[int | tuple[int, int]] = []
         dates: list[pd.Timestamp] = []
         identity: list[tuple[int, int, int, int, int]] = []
+        anchors: list[np.ndarray] = []
         history = _TrainingHistory(config.window_size)
         context_state = None
         if config.context_params is not None:
@@ -583,18 +611,21 @@ class FutureEventsFeatureBuilder:
                     int(row["away_team"]), sequence_columns)
                 if home is None or away is None:
                     continue
+                context_values = _sample_context_values(context_state, row)
                 static = _training_static(
                     row,
                     history,
                     league_tiers.get(int(row["league"])),
                     static_columns,
-                    _sample_context_values(context_state, row))
+                    context_values)
                 home_sequences.append(home)
                 away_sequences.append(away)
                 static_rows.append(static)
                 labels.append(_training_label(row, config.task_type))
                 dates.append(pd.Timestamp(row["game_date"]))
                 identity.append(_sample_identity(row))
+                if config.goal_anchor:
+                    anchors.append(_log_anchor_row(context_values))
             for _, row in date_rows.iterrows():
                 history.commit(row)
                 if context_state is not None:
@@ -604,12 +635,16 @@ class FutureEventsFeatureBuilder:
         # Identyfikatory i gole w tej samej kolejności co labels.
         identity_columns = np.asarray(identity, dtype=np.int64)
         league_ids = identity_columns[:, 1]
+        log_anchor = None
+        if anchors:
+            log_anchor = np.stack(anchors)
         return {
             "batch": SequenceBatch(
                 X_home=np.stack(home_sequences),
                 X_away=np.stack(away_sequences),
                 X_static=np.stack(static_rows),
-                league_ids=league_ids),
+                league_ids=league_ids,
+                log_anchor=log_anchor),
             "labels": np.asarray(labels),
             "dates": np.asarray(dates, dtype="datetime64[ns]"),
             "match_ids": identity_columns[:, 0],
@@ -643,6 +678,8 @@ class FutureEventsFeatureBuilder:
             raise ValueError(
                 f"Insufficient match history for team id(s): {joined}")
         league_id = _league_id(timeline, matchup)
+        context_values = _matchup_context_values(
+            matchup, config, context, timeline, league_id)
         static = build_matchup_static(
             matchup.home_team_id,
             matchup.away_team_id,
@@ -653,13 +690,16 @@ class FutureEventsFeatureBuilder:
             _matchup_league_tier(
                 config.sport_id, league_id, context),
             config.static_feature_columns,
-            _matchup_context_values(
-                matchup, config, context, timeline, league_id))
+            context_values)
+        log_anchor = None
+        if config.goal_anchor:
+            log_anchor = _log_anchor_row(context_values).reshape(1, 2)
         return SequenceBatch(
             X_home=home[np.newaxis, ...],
             X_away=away[np.newaxis, ...],
             X_static=static[np.newaxis, ...],
-            league_ids=np.asarray([league_id], dtype=np.int64))
+            league_ids=np.asarray([league_id], dtype=np.int64),
+            log_anchor=log_anchor)
 
     def build_prediction_batch(
             self,

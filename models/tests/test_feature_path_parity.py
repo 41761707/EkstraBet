@@ -96,6 +96,13 @@ _STATIC_COLUMNS = [
     *_CONTEXT_COLUMNS
 ]
 
+_ANCHOR_FREE_STATIC = [
+    column for column in _STATIC_COLUMNS
+    if column not in (
+        "league_ctx_home_goals",
+        "league_ctx_away_goals")
+]
+
 
 def _result(home_goals: int, away_goals: int) -> str:
     if home_goals > away_goals:
@@ -138,7 +145,8 @@ def _history() -> pd.DataFrame:
 def _config(
         *,
         context: bool,
-        static_columns: list[str] | None = None) -> FutureEventsRunConfig:
+        static_columns: list[str] | None = None,
+        goal_anchor: bool = False) -> FutureEventsRunConfig:
     values: dict[str, object] = dict(
         model_name="test",
         task_type="result",
@@ -150,8 +158,18 @@ def _config(
         window_size=2,
         ratings={"elo": True, "gap": True, "czech": True},
         sequence_feature_columns=list(_SEQUENCE_COLUMNS))
+    if goal_anchor:
+        values["task_type"] = "goals_poisson"
+        values["labeler"] = "FootballGoalsPoissonLabeler"
+        values["output_columns"] = ["lambda_home", "lambda_away"]
+        values["goal_anchor"] = True
+        values["context_params"] = {}
+        values["static_feature_columns"] = list(
+            static_columns or _STATIC_COLUMNS)
+        return FutureEventsRunConfig(**values)
     if context:
-        values["static_feature_columns"] = list(_STATIC_COLUMNS)
+        values["static_feature_columns"] = list(
+            static_columns or _STATIC_COLUMNS)
         values["context_params"] = {}
     else:
         values["static_feature_columns"] = static_columns or [
@@ -247,6 +265,14 @@ def _assert_same_row(trained, predicted, position: int) -> None:
     np.testing.assert_allclose(
         predicted.X_away[0], trained.X_away[position])
     assert int(predicted.league_ids[0]) == int(trained.league_ids[position])
+    trained_anchor = trained.log_anchor
+    predicted_anchor = predicted.log_anchor
+    if trained_anchor is None and predicted_anchor is None:
+        return
+    assert trained_anchor is not None
+    assert predicted_anchor is not None
+    np.testing.assert_allclose(
+        predicted_anchor[0], trained_anchor[position])
 
 
 def test_training_and_matchup_features_match(monkeypatch) -> None:
@@ -322,15 +348,18 @@ def test_v2_config_does_not_build_context_state(monkeypatch) -> None:
     payload = builder.build_training_batch(frame, config)
     batch = payload["batch"]
     assert batch.league_ids is not None
+    assert batch.log_anchor is None
     assert np.array_equal(batch.league_ids, payload["league_ids"])
     matchup = _matchup_for(frame, _FATIGUE_MATCH_ID)
     predicted = builder.build_matchup_batch(matchup, config)
     assert predicted.league_ids is not None
+    assert predicted.log_anchor is None
     assert predicted.league_ids.tolist() == [int(matchup.league_id)]
     shared = _shared(frame, config)
     _block_reads(monkeypatch)
     cached = builder.build_matchup_batch(matchup, config, shared)
     assert cached.league_ids is not None
+    assert cached.log_anchor is None
     assert shared.context_states == {}
 
 
@@ -342,3 +371,64 @@ def test_context_matchup_requires_season_id(monkeypatch) -> None:
     missing = matchup.model_copy(update={"season_id": None})
     with pytest.raises(ValueError, match="season_id"):
         FutureEventsFeatureBuilder().build_matchup_batch(missing, config)
+
+
+def test_log_anchor_floors_before_the_log() -> None:
+    row = sequence_builder._log_anchor_row({
+        "league_ctx_home_goals": 0.01,
+        "league_ctx_away_goals": 1.2})
+    assert row[0] == pytest.approx(np.log(0.05))
+    assert row[1] == pytest.approx(np.log(1.2))
+    with pytest.raises(ValueError, match="finite"):
+        sequence_builder._log_anchor_row({
+            "league_ctx_home_goals": float("nan"),
+            "league_ctx_away_goals": 1.0})
+    with pytest.raises(ValueError, match="context features"):
+        sequence_builder._log_anchor_row(None)
+    with pytest.raises(ValueError, match="league_ctx_home_goals"):
+        sequence_builder._log_anchor_row({
+            "league_ctx_away_goals": 1.0})
+
+
+def test_goal_anchor_matches_across_paths(monkeypatch) -> None:
+    frame = _history()
+    full = _config(context=True, goal_anchor=True)
+    without_columns = _config(
+        context=True,
+        goal_anchor=True,
+        static_columns=_ANCHOR_FREE_STATIC)
+    _patch_reads(monkeypatch, frame)
+    builder = FutureEventsFeatureBuilder()
+    full_payload = builder.build_training_batch(frame, full)
+    dropped_payload = builder.build_training_batch(
+        frame, without_columns)
+    full_batch = full_payload["batch"]
+    dropped_batch = dropped_payload["batch"]
+    assert full_batch.log_anchor is not None
+    assert dropped_batch.log_anchor is not None
+    columns = list(_STATIC_COLUMNS)
+    home_index = columns.index("league_ctx_home_goals")
+    away_index = columns.index("league_ctx_away_goals")
+    raw = np.column_stack([
+        full_batch.X_static[:, home_index],
+        full_batch.X_static[:, away_index]])
+    expected = np.log(np.maximum(raw, 0.05))
+    # Statyki są float32, kotwica liczy się z floatów kontekstu.
+    np.testing.assert_allclose(
+        full_batch.log_anchor, expected, rtol=1e-5, atol=1e-6)
+    np.testing.assert_allclose(
+        dropped_batch.log_anchor, full_batch.log_anchor)
+    assert dropped_batch.X_static.shape[1] == len(_ANCHOR_FREE_STATIC)
+    assert "league_ctx_home_goals" not in _ANCHOR_FREE_STATIC
+    for position, match_id in enumerate(dropped_payload["match_ids"]):
+        matchup = _matchup_for(frame, int(match_id))
+        predicted = builder.build_matchup_batch(
+            matchup, without_columns)
+        _assert_same_row(dropped_batch, predicted, position)
+    context = _shared(frame, without_columns)
+    _block_reads(monkeypatch)
+    for position, match_id in enumerate(dropped_payload["match_ids"]):
+        matchup = _matchup_for(frame, int(match_id))
+        predicted = builder.build_matchup_batch(
+            matchup, without_columns, context)
+        _assert_same_row(dropped_batch, predicted, position)

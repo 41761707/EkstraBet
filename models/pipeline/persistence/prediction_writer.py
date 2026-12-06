@@ -20,6 +20,8 @@ from models.pipeline.core.model_roles import MODEL_STATUS_CHAMPION
 from models.pipeline.core.model_roles import MODEL_STATUS_RETIRED
 from models.pipeline.core.model_roles import ModelRoleError
 from models.pipeline.core.model_roles import ModelRoles
+from models.pipeline.prediction.decision_rules import DrawBandRule
+from models.pipeline.prediction.decision_rules import select_result_final_key
 from models.pipeline.prediction.hockey_markets import HockeyScoreChart
 from models.pipeline.prediction.hockey_markets import HOCKEY_MARKET_FAMILIES
 from models.pipeline.prediction.hockey_markets import HOCKEY_MARKET_KEYS
@@ -397,15 +399,25 @@ def map_predictions_to_rows(
         prediction: dict[str, object],
         model_ids: dict[str, int],
         event_ids: dict[str, int],
-        select_finals: bool = False) -> list[PredictionWriteRow]:
-    """Map present families to rows, selecting finals within each family."""
+        select_finals: bool = False,
+        result_rule: DrawBandRule | None = None) -> list[PredictionWriteRow]:
+    """Map present families to rows, selecting finals within each family.
+
+    ``result_rule`` applies only when finals are selected. Other
+    families stay on the highest probability.
+    """
     rows: list[PredictionWriteRow] = []
     result = prediction.get("result")
     if result is not None:
         if not isinstance(result, ResultPrediction):
             raise TypeError("Prediction output has invalid ResultPrediction")
         rows.extend(_map_result_rows(
-            match_id, result, model_ids["result"], event_ids, select_finals))
+            match_id,
+            result,
+            model_ids["result"],
+            event_ids,
+            select_finals,
+            result_rule))
     btts = prediction.get("btts")
     if btts is not None:
         if not isinstance(btts, BttsPrediction):
@@ -561,13 +573,16 @@ def _map_result_rows(
         prediction: ResultPrediction,
         model_id: int,
         event_ids: dict[str, int],
-        select_finals: bool) -> list[PredictionWriteRow]:
+        select_finals: bool,
+        result_rule: DrawBandRule | None = None) -> list[PredictionWriteRow]:
     values = {
         "result_home": prediction.p_home,
         "result_draw": prediction.p_draw,
         "result_away": prediction.p_away
     }
-    final_key = _highest_key(values, select_finals)
+    final_key = None
+    if select_finals:
+        final_key = select_result_final_key(values, result_rule)
     return [
         _event_row(
             match_id, model_id, event_ids, key, value, final_key)

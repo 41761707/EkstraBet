@@ -60,6 +60,7 @@ from models.pipeline.evaluation.commands import run_compare_models
 from models.pipeline.evaluation.commands import run_model_lineup
 from models.pipeline.evaluation.commands import run_promote_model
 from models.pipeline.evaluation.commands import run_shadow_report
+from models.pipeline.evaluation.commands import run_tune_draw_rule
 from models.pipeline.core.model_roles import ModelRoles
 from models.pipeline.core.model_roles import fetch_model_roles
 from models.pipeline.core.registry import resolve_event_map
@@ -105,6 +106,7 @@ from models.pipeline.persistence.season_projection_writer import (
     fail_projection_run,
     start_projection_run,
     write_projection)
+from models.pipeline.prediction.decision_rules import DrawBandRule
 from models.pipeline.prediction.future_events_predictor import (
     FeatureCache)
 from models.pipeline.prediction.future_events_predictor import (
@@ -512,6 +514,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_betting_parsers(subparsers)
     _add_coupon_agent_parser(subparsers)
     _add_compare_models_parser(subparsers)
+    _add_tune_draw_rule_parser(subparsers)
     _add_shadow_report_parser(subparsers)
     _add_model_lineup_parser(subparsers)
     _add_promote_model_parser(subparsers)
@@ -629,6 +632,29 @@ def _add_compare_models_parser(
         required=True,
         type=Path,
         help="Path to the offline gate JSON spec")
+
+
+def _add_tune_draw_rule_parser(
+        subparsers: argparse._SubParsersAction) -> None:
+    """Register the calibration-window search for a draw-band rule."""
+    parser = subparsers.add_parser(
+        "tune-draw-rule",
+        help="Fit a draw-band rule on the calibration window")
+    parser.add_argument(
+        "--config",
+        required=True,
+        type=Path,
+        help="Training config whose result family is tuned")
+    parser.add_argument(
+        "--output",
+        required=True,
+        type=Path,
+        help="JSON path for the chosen rule")
+    parser.add_argument(
+        "--tuning-config",
+        type=Path,
+        default=None,
+        help="Optional DrawRuleTuningConfig JSON")
 
 
 def _add_shadow_report_parser(
@@ -903,6 +929,19 @@ def _predict_batch_progress(
             "[{elapsed}<{remaining}, {rate_fmt}]"))
 
 
+def _result_decision_rule(
+        predictor: FutureEventsPredictor) -> DrawBandRule | None:
+    """Return the draw rule of the config that owns 1X2."""
+    # Dedykowany model result i rodzina pochodna nie występują razem.
+    result_config = predictor.result_config
+    if result_config is not None:
+        return result_config.decision_rule
+    goals_config = predictor.goals_config
+    if goals_config is None or "result" not in goals_config.derived_families:
+        return None
+    return goals_config.decision_rule
+
+
 def _persist_future_prediction(
         predictor: FutureEventsPredictor,
         matchup: MatchupInput,
@@ -921,15 +960,19 @@ def _persist_future_prediction(
             predictor.btts_config.model_name)
         event_ids.update(resolve_event_map(predictor.btts_config.events))
     if predictor.goals_config is not None:
-        model_ids["goals_poisson"] = resolve_model_id(
+        goals_model_id = resolve_model_id(
             predictor.goals_config.model_name)
+        model_ids["goals_poisson"] = goals_model_id
         event_ids.update(resolve_event_map(predictor.goals_config.events))
+        for family in predictor.goals_config.derived_families:
+            model_ids[family] = goals_model_id
     rows = map_predictions_to_rows(
         matchup.match_id,
         prediction,
         model_ids,
         event_ids,
-        select_finals)
+        select_finals,
+        _result_decision_rule(predictor))
     return write_predictions(rows)
 
 
@@ -2277,6 +2320,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             exit_code = _coupon_agent_exit_code(payload)
         elif args.command == "compare-models":
             payload = run_compare_models(args)
+        elif args.command == "tune-draw-rule":
+            payload = run_tune_draw_rule(args)
         elif args.command == "shadow-report":
             payload = run_shadow_report(args)
         elif args.command == "model-lineup":
