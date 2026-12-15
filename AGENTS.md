@@ -162,3 +162,5 @@ Nie rób force push.
 Miejsce na kolejne fakty operacyjne. Dopisuj datę i jedno zdanie.
 
 2026-11-10: pretendent pisze do `model_shadow_predictions`, mistrza rodziny wyznacza `event_model_families.status`.
+
+2026-12-15: zawodnika Opta i Flashscore łączymy w jednym meczu i drużynie po nazwisku i inicjale; przy jednym kandydacie zapisujemy `external_flash_id`, sporne zostawiamy puste do ręcznego uzupełnienia.
