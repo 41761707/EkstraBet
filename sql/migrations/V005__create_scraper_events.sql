@@ -1,0 +1,22 @@
+CREATE TABLE `scraper_events` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `occurred_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `run_id` char(36) NOT NULL,
+  `process` varchar(64) NOT NULL,
+  `severity` varchar(16) NOT NULL,
+  `code` varchar(64) NOT NULL,
+  `message` varchar(512) NOT NULL,
+  `detail` text NULL,
+  `sport_id` int NULL,
+  `league_id` int NULL,
+  `season_id` int NULL,
+  `match_id` int NULL,
+  `player_id` int NULL,
+  `source_url` varchar(512) NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_scraper_events_occurred` (`occurred_at`),
+  KEY `idx_scraper_events_severity_occurred` (`severity`, `occurred_at`),
+  KEY `idx_scraper_events_process_occurred` (`process`, `occurred_at`),
+  KEY `idx_scraper_events_match` (`match_id`),
+  KEY `idx_scraper_events_run` (`run_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb3 COLLATE=utf8mb3_polish_ci;

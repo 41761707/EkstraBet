@@ -1,6 +1,6 @@
 # OFICJALNA DOKUMENTACJA BAZODANOWA
 
-###### Ostatnia data modyfikacji: 25.11.2026
+###### Ostatnia data modyfikacji: 17.12.2026
 
 ## Opis struktury bazy
 
@@ -55,6 +55,7 @@ Diagram relacji: [`db_erd.mermaid`](db_erd.mermaid).
 - [PREDICTIONS](#predictions) (WSZYSTKIE predykcje dla każdego zdarzenia)
 - [SCHEDULE](#schedule) (Terminarz sezonu piłkarskiego)
 - [SCHEMA_MIGRATIONS](#schema_migrations) (Księga wykonanych wersji schematu bazy)
+- [SCRAPER_EVENTS](#scraper_events) (Dziennik zdarzeń scrapperów)
 - [SEASONS](#seasons) (Tabela z sezonami)
 - [SEASON_PROJECTION_RUNS](#season_projection_runs) (Cache przebiegów Monte Carlo projekcji końca sezonu)
 - [SEASON_PROJECTION_TEAM_ROWS](#season_projection_team_rows) (Statystyki drużyn w ramach udanego runu projekcji)
@@ -1567,6 +1568,45 @@ Dane dodawane ręcznie.
 **Sposób generowania danych do tabeli:**
 
 Dane wstawiane przez runner migracji schematu.
+
+---
+
+### SCRAPER_EVENTS
+
+(Dziennik zdarzeń scrapperów: start, koniec i usterki przebiegu)
+
+
+| POLE        | DOMENA       | ZAKRES   | UWAGI                                              | WARTOŚC DOMYŚLNA         |
+| ----------- | ------------ | -------- | -------------------------------------------------- | ------------------------ |
+| **ID**      | INT          | INT      | ID zdarzenia                                       | AUTOMATYCZNIE GENEROWANY |
+| OCCURRED_AT | TIMESTAMP    | DATETIME | Czas zapisu zdarzenia                              | CURRENT_TIMESTAMP        |
+| RUN_ID      | CHAR(36)     | STRING   | Identyfikator jednego przebiegu                    | NOT NULL                 |
+| PROCESS     | VARCHAR(64)  | STRING   | Nazwa przebiegu scrapera                           | NOT NULL                 |
+| SEVERITY    | VARCHAR(16)  | STRING   | Waga zdarzenia                                     | NOT NULL                 |
+| CODE        | VARCHAR(64)  | STRING   | Kod zdarzenia                                      | NOT NULL                 |
+| MESSAGE     | VARCHAR(512) | STRING   | Krótki opis zdarzenia                              | NOT NULL                 |
+| DETAIL      | TEXT         | STRING   | Dodatkowy opis, zwykle treść wyjątku               | NULL                     |
+| SPORT_ID    | INT          | INT      | Sport, którego dotyczy zdarzenie                   | NULL                     |
+| LEAGUE_ID   | INT          | INT      | Liga, której dotyczy zdarzenie                     | NULL                     |
+| SEASON_ID   | INT          | INT      | Sezon, którego dotyczy zdarzenie                   | NULL                     |
+| MATCH_ID    | INT          | INT      | Mecz, którego dotyczy zdarzenie                    | NULL                     |
+| PLAYER_ID   | INT          | INT      | Zawodnik, którego dotyczy zdarzenie                | NULL                     |
+| SOURCE_URL  | VARCHAR(512) | STRING   | Adres strony, przy której powstało zdarzenie       | NULL                     |
+
+
+**Ograniczenia/Indeksy:**
+
+- Klucz główny: `ID`
+- Brak kluczy obcych i ograniczeń CHECK
+- Indeks: `idx_scraper_events_occurred` (`OCCURRED_AT`)
+- Indeks: `idx_scraper_events_severity_occurred` (`SEVERITY`, `OCCURRED_AT`)
+- Indeks: `idx_scraper_events_process_occurred` (`PROCESS`, `OCCURRED_AT`)
+- Indeks: `idx_scraper_events_match` (`MATCH_ID`)
+- Indeks: `idx_scraper_events_run` (`RUN_ID`)
+
+**Sposób generowania danych do tabeli:**
+
+Dane pobierane z internetu (scrapper w trybie zapisu).
 
 ---
 
