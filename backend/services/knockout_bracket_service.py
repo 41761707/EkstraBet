@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from datetime import datetime
 from typing import Any
 
@@ -22,6 +23,7 @@ from backend.services.knockout_tree import champion_path
 from backend.services.knockout_tree import link_feeders
 from backend.services.knockout_tree import order_ties
 from backend.services.knockout_tree import visible_brackets
+from backend.services.season_tournament import resolve_tournament_window
 from backend.services.standings_service import get_league_standings
 
 
@@ -31,7 +33,8 @@ _ProfileInputs = tuple[ByeProfile | None, list[SeededTeam], dict[int, str]]
 
 def get_league_bracket(
         league_id: int,
-        season_id: int) -> dict[str, Any] | None:
+        season_id: int,
+        tournament: str | None = None) -> dict[str, Any] | None:
     """Return knockout brackets for one league season.
 
     ``None`` means the league does not exist. A season with
@@ -40,13 +43,22 @@ def get_league_bracket(
     """
     if not league_repository.league_exists(league_id):
         return None
+    date_from, date_to = resolve_tournament_window(
+        league_id,
+        season_id,
+        tournament)
     frame = knockout_repository.fetch_knockout_matches(
         league_id,
-        season_id)
+        season_id,
+        date_from,
+        date_to)
     matches = _matches_from_frame(frame)
     profile, seeds, table_names = _profile_inputs(
         league_id,
-        season_id)
+        season_id,
+        tournament,
+        date_from,
+        date_to)
     shown = _shown_brackets(
         matches,
         _sport_id(frame),
@@ -61,7 +73,10 @@ def get_league_bracket(
 
 def _profile_inputs(
         league_id: int,
-        season_id: int) -> _ProfileInputs:
+        season_id: int,
+        tournament: str | None = None,
+        date_from: date | None = None,
+        date_to: date | None = None) -> _ProfileInputs:
     """Profile, seeds and table names, or empties when it stays off.
 
     ``active_bye_profile`` already returns None unless every
@@ -71,11 +86,17 @@ def _profile_inputs(
     """
     unplayed = knockout_repository.count_unplayed_league_matches(
         league_id,
-        season_id)
+        season_id,
+        date_from,
+        date_to)
     profile = active_bye_profile(league_id, unplayed)
     if profile is None:
         return (None, [], {})
-    payload = get_league_standings(league_id, season_id, "overall")
+    payload = get_league_standings(
+        league_id,
+        season_id,
+        "overall",
+        tournament)
     if payload is None:
         return (None, [], {})
     return (profile, _seeds(payload), _table_names(payload))

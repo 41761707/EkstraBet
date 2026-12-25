@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import date
 import pandas as pd
 from backend.database import get_db_connection
+from backend.repositories.date_window import game_date_window_sql
 
 #TODO: Get those values from the database
 RESULT_EVENT_IDS = (1, 2, 3)
@@ -532,9 +533,14 @@ def fetch_league_bet_profit_aggregation(
 
 def fetch_league_characteristics(
     league_id: int,
-    season_id: int) -> dict[str, object] | None:
+    season_id: int,
+    date_from: date | None = None,
+    date_to: date | None = None) -> dict[str, object] | None:
     """Return OU, BTTS and 1X2 distribution for a league season."""
-    query = """
+    window_sql, window_params = game_date_window_sql(
+        date_from,
+        date_to)
+    query = f"""
         SELECT
             COUNT(*) AS played_matches,
             SUM(CASE WHEN home_team_goals + away_team_goals > 1.5 THEN 1 ELSE 0 END)
@@ -561,13 +567,14 @@ def fetch_league_characteristics(
         WHERE league = %s
             AND season = %s
             AND result != '0'
-            AND round < 900
+            AND round < 900{window_sql}
     """
+    params = (league_id, season_id) + window_params
     with get_db_connection() as conn:
         frame = pd.read_sql(
             query,
             conn,
-            params=(league_id, season_id))
+            params=params)
 
     if frame.empty:
         return None

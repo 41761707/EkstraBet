@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 import pandas as pd
 
 from backend.database import get_db_connection
+from backend.repositories.date_window import game_date_window_sql
 
 _ADMIN_LEAGUE_SELECT = """
     SELECT
@@ -130,19 +132,45 @@ def fetch_seasons_for_league(league_id: int) -> pd.DataFrame:
 
 def fetch_rounds_for_league_season(
     league_id: int,
-    season_id: int) -> pd.DataFrame:
+    season_id: int,
+    date_from: date | None = None,
+    date_to: date | None = None) -> pd.DataFrame:
     """Return rounds with the latest game date per round."""
-    query = """
+    window_sql, window_params = game_date_window_sql(
+        date_from,
+        date_to)
+    query = f"""
         SELECT
             round AS round_number,
             CAST(MAX(game_date) AS DATE) AS game_date
         FROM matches
-        WHERE league = %s AND season = %s
+        WHERE league = %s AND season = %s{window_sql}
         GROUP BY round
         ORDER BY game_date DESC
     """
+    params = (league_id, season_id) + window_params
     with get_db_connection() as conn:
-        return pd.read_sql(query, conn, params=(league_id, season_id))
+        return pd.read_sql(query, conn, params=params)
+
+
+def fetch_season_match_stamps(
+        league_id: int,
+        season_id: int) -> pd.DataFrame:
+    """Return round and date stamps used to split a season."""
+    query = """
+        SELECT
+            id AS match_id,
+            round AS round_number,
+            CAST(game_date AS DATE) AS game_date
+        FROM matches
+        WHERE league = %s AND season = %s
+        ORDER BY game_date ASC, id ASC
+    """
+    with get_db_connection() as conn:
+        return pd.read_sql(
+            query,
+            conn,
+            params=(league_id, season_id))
 
 
 def fetch_special_round_names() -> dict[int, str]:

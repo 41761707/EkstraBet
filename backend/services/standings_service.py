@@ -9,6 +9,7 @@ import pandas as pd
 
 from backend.repositories import league_repository
 from backend.repositories import standings_repository
+from backend.services.season_tournament import resolve_tournament_window
 from backend.repositories.football_point_adjustments_repository import (
     PointAdjustment)
 from backend.repositories.football_point_adjustments_repository import (
@@ -285,17 +286,26 @@ def _finish_overall_standings(
 def get_league_standings(
     league_id: int,
     season_id: int,
-    scope: StandingScope = "overall") -> dict[str, Any] | None:
+    scope: StandingScope = "overall",
+    tournament: str | None = None) -> dict[str, Any] | None:
     """Return league standings or None when the league does not exist."""
     if not league_repository.league_exists(league_id):
         return None
 
+    date_from, date_to = resolve_tournament_window(
+        league_id,
+        season_id,
+        tournament)
     teams_frame = standings_repository.fetch_teams_in_season(
         league_id,
-        season_id)
+        season_id,
+        date_from,
+        date_to)
     results_frame = standings_repository.fetch_league_results(
         league_id,
-        season_id)
+        season_id,
+        date_from,
+        date_to)
 
     if scope == "ou_btts":
         standings = _build_ou_btts_standings(teams_frame, results_frame)

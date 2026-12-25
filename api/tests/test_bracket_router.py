@@ -40,7 +40,7 @@ class TestBracketRouter(unittest.TestCase):
             mock_get_bracket: unittest.mock.MagicMock) -> None:
         response = self.client.get("/leagues/999999/bracket?season_id=12")
         self.assertEqual(response.status_code, 404)
-        mock_get_bracket.assert_called_once_with(999999, 12)
+        mock_get_bracket.assert_called_once_with(999999, 12, None)
 
     @patch(_GET_BRACKET)
     def test_bracket_returns_empty_list(
@@ -58,7 +58,7 @@ class TestBracketRouter(unittest.TestCase):
         self.assertEqual(payload["season_id"], 13)
         self.assertEqual(payload["brackets"], [])
         self.assertEqual(payload["consumed_round_numbers"], [])
-        mock_get_bracket.assert_called_once_with(42, 13)
+        mock_get_bracket.assert_called_once_with(42, 13, None)
 
     @patch(_GET_BRACKET)
     def test_bracket_returns_one_column(
@@ -87,7 +87,7 @@ class TestBracketRouter(unittest.TestCase):
         self.assertEqual(played["home_extra_time_goals"], 1)
         self.assertEqual(played["decided_by"], "extra_time")
         self.assertEqual(played["game_date"], "2026-07-19T21:00:00")
-        mock_get_bracket.assert_called_once_with(47, 12)
+        mock_get_bracket.assert_called_once_with(47, 12, None)
 
 
 def _one_column_payload() -> dict[str, object]:

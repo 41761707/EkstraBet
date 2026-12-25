@@ -1,6 +1,11 @@
+"use client";
+
 import Link from "next/link";
 
+import { usePreferences } from "@/components/preferences/PreferencesProvider";
 import { formatMatchDateShort } from "@/lib/format";
+import type { TeamNameDisplayPreference } from "@/lib/preferences";
+import { formatTeamName } from "@/lib/teamNameDisplay";
 import type { BracketMatchResponse, BracketTeamResponse, BracketTieResponse } from "@/types/api";
 
 const DECIDED_EXTRA_TIME = "extra_time";
@@ -16,6 +21,7 @@ interface KnockoutTieCardProps {
 
 /** One tie card: teams, scores, a bye, or an opponent that is not drawn yet. */
 export function KnockoutTieCard({ tie, leagueId, seasonId }: KnockoutTieCardProps) {
+  const { preferences } = usePreferences();
   const frame = tie.on_champion_path
     ? "border-accent bg-accent-soft"
     : "border-border bg-surface";
@@ -32,6 +38,7 @@ export function KnockoutTieCard({ tie, leagueId, seasonId }: KnockoutTieCardProp
         advancedTeamId={tie.advanced_team_id}
         leagueId={leagueId}
         seasonId={seasonId}
+        teamNameDisplay={preferences.teamNameDisplay}
       />
       <TieDetails tie={tie} />
     </article>
@@ -43,11 +50,13 @@ function TeamRows({
   advancedTeamId,
   leagueId,
   seasonId,
+  teamNameDisplay,
 }: {
   teams: BracketTeamResponse[];
   advancedTeamId: number | null;
   leagueId: number;
   seasonId: number;
+  teamNameDisplay: TeamNameDisplayPreference;
 }) {
   return (
     <>
@@ -58,7 +67,7 @@ function TeamRows({
           title={team.name}
           className={teamNameClass(team.team_id, advancedTeamId)}
         >
-          {team.shortcut ? team.shortcut : team.name}
+          {formatTeamName(team.name, team.shortcut, teamNameDisplay)}
         </Link>
       ))}
     </>

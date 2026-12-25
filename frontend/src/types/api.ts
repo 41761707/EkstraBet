@@ -203,6 +203,20 @@ export interface LeagueRoundsListResponse {
   total_count: number;
 }
 
+export type LeagueTournamentKey = "apertura" | "clausura";
+
+export interface LeagueTournament {
+  key: LeagueTournamentKey;
+  label: string;
+}
+
+export interface LeagueTournamentsResponse {
+  league_id: number;
+  season_id: number;
+  tournaments: LeagueTournament[];
+  default_tournament: LeagueTournamentKey | null;
+}
+
 /** One side of a knockout tie. */
 export interface BracketTeamResponse {
   team_id: number;

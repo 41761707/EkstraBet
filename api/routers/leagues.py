@@ -17,7 +17,10 @@ from api.schemas.league import (
     LeagueSeasonResponse,
     LeagueSeasonsListResponse,
     LeaguesListResponse,
-    LeagueSummary)
+    LeagueSummary,
+    LeagueTournamentResponse,
+    LeagueTournamentsResponse,
+    TournamentKey)
 from api.schemas.league_player_scoring import LeaguePlayerScoringResponse
 from api.schemas.league_player_scoring import LeaguePlayerScoringRow
 from api.schemas.match import (
@@ -57,6 +60,8 @@ from backend.repositories.sport_league_repository import (
 from backend.services import knockout_bracket_service
 from backend.services import league_player_scoring_service
 from backend.services import league_service, match_service, sport_league_service, standings_service
+from backend.services.season_tournament import UnknownTournamentError
+from backend.services.season_tournament import get_season_tournaments
 from backend.services.league_player_scoring_service import (
     LeaguePlayerScoringUnavailableError)
 from backend.services.rating_progress_service import NonFootballLeagueError
@@ -91,6 +96,7 @@ async def leagues_info() -> dict[str, object]:
             "GET /leagues/{league_id} - League details",
             "GET /leagues/{league_id}/seasons - Seasons for a league",
             "GET /leagues/{league_id}/rounds/{season_id} - Rounds for a season",
+            "GET /leagues/{league_id}/tournaments - Apertura and Clausura split",
             "GET /leagues/{league_id}/bracket - Knockout bracket",
             "GET /leagues/{league_id}/matches - League schedule and results",
             "GET /leagues/{league_id}/standings - League standings",
@@ -156,15 +162,59 @@ async def get_league_seasons(
 
 
 @router.get(
+    "/{league_id}/tournaments",
+    response_model=LeagueTournamentsResponse)
+async def get_league_tournaments(
+    league_id: int = Path(..., ge=1, description="League ID"),
+    season_id: int = Query(..., ge=1, description="Season ID")
+) -> LeagueTournamentsResponse:
+    """Return Apertura and Clausura when the season restarts after playoffs."""
+    try:
+        payload = get_season_tournaments(league_id, season_id)
+        if payload is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"League {league_id} not found")
+        tournaments = [
+            LeagueTournamentResponse(**item)
+            for item in payload["tournaments"]
+        ]
+        return LeagueTournamentsResponse(
+            league_id=payload["league_id"],
+            season_id=payload["season_id"],
+            tournaments=tournaments,
+            default_tournament=payload["default_tournament"])
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error(
+            "Failed to fetch tournaments for league %s season %s: %s",
+            league_id,
+            season_id,
+            exc)
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                f"Failed to fetch tournaments for league {league_id}, "
+                f"season {season_id}")) from exc
+
+
+@router.get(
     "/{league_id}/rounds/{season_id}",
     response_model=LeagueRoundsListResponse)
 async def get_league_rounds(
     league_id: int = Path(..., ge=1, description="League ID"),
-    season_id: int = Path(..., ge=1, description="Season ID")
+    season_id: int = Path(..., ge=1, description="Season ID"),
+    tournament: TournamentKey | None = Query(
+        None,
+        description="Apertura or Clausura when the season is split")
 ) -> LeagueRoundsListResponse:
     """Return rounds available for the given league and season."""
     try:
-        rounds = league_service.get_league_rounds(league_id, season_id)
+        rounds = league_service.get_league_rounds(
+            league_id,
+            season_id,
+            tournament)
         if rounds is None:
             raise HTTPException(
                 status_code=404,
@@ -173,6 +223,8 @@ async def get_league_rounds(
         return LeagueRoundsListResponse(
             rounds=mapped,
             total_count=len(mapped))
+    except UnknownTournamentError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except HTTPException:
         raise
     except Exception as exc:
@@ -193,7 +245,10 @@ async def get_league_rounds(
     response_model=LeagueBracketResponse)
 async def get_league_bracket(
     league_id: int = Path(..., ge=1, description="League ID"),
-    season_id: int = Query(..., ge=1, description="Season ID")
+    season_id: int = Query(..., ge=1, description="Season ID"),
+    tournament: TournamentKey | None = Query(
+        None,
+        description="Apertura or Clausura when the season is split")
 ) -> LeagueBracketResponse:
     """Return the knockout bracket for one league season.
 
@@ -204,12 +259,15 @@ async def get_league_bracket(
     try:
         payload = knockout_bracket_service.get_league_bracket(
             league_id,
-            season_id)
+            season_id,
+            tournament)
         if payload is None:
             raise HTTPException(
                 status_code=404,
                 detail=f"League {league_id} not found")
         return LeagueBracketResponse.model_validate(payload)
+    except UnknownTournamentError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except HTTPException:
         raise
     except Exception as exc:
@@ -230,7 +288,10 @@ async def get_league_bracket(
     response_model=LeagueCharacteristics)
 async def get_league_characteristics(
     league_id: int = Path(..., ge=1, description="League ID"),
-    season_id: int = Query(..., ge=1, description="Season ID")
+    season_id: int = Query(..., ge=1, description="Season ID"),
+    tournament: TournamentKey | None = Query(
+        None,
+        description="Apertura or Clausura when the season is split")
 ) -> LeagueCharacteristics:
     """Return league-level OU, BTTS and 1X2 distribution."""
     try:
@@ -240,7 +301,8 @@ async def get_league_characteristics(
                 detail=f"League {league_id} not found")
         payload = league_service.get_league_characteristics(
             league_id,
-            season_id)
+            season_id,
+            tournament)
         if payload is None:
             raise HTTPException(
                 status_code=404,
@@ -248,6 +310,8 @@ async def get_league_characteristics(
                     f"No played matches for league {league_id}, "
                     f"season {season_id}"))
         return LeagueCharacteristics(**payload)
+    except UnknownTournamentError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except HTTPException:
         raise
     except Exception as exc:
@@ -278,7 +342,10 @@ async def get_league_matches(
         description="Include matches from this date"),
     date_to: date | None = Query(
         None,
-        description="Include matches up to this date")
+        description="Include matches up to this date"),
+    tournament: TournamentKey | None = Query(
+        None,
+        description="Apertura or Clausura when the season is split")
 ) -> LeagueMatchesListResponse:
     """Return league schedule and results with optional filters."""
     if (
@@ -295,7 +362,8 @@ async def get_league_matches(
             season_id=season_id,
             round_num=round,
             date_from=date_from,
-            date_to=date_to)
+            date_to=date_to,
+            tournament=tournament)
         if matches is None:
             raise HTTPException(
                 status_code=404,
@@ -306,6 +374,8 @@ async def get_league_matches(
             total_count=len(mapped),
             league_id=league_id,
             season_id=season_id)
+    except UnknownTournamentError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except HTTPException:
         raise
     except Exception as exc:
@@ -329,14 +399,18 @@ async def get_league_standings(
     season_id: int = Query(..., ge=1, description="Season ID"),
     scope: StandingScope = Query(
         "overall",
-        description="Standings scope: overall, home, away, ou_btts")
+        description="Standings scope: overall, home, away, ou_btts"),
+    tournament: TournamentKey | None = Query(
+        None,
+        description="Apertura or Clausura when the season is split")
 ) -> LeagueStandingsResponse:
     """Return league standings for the requested season and scope."""
     try:
         payload = standings_service.get_league_standings(
             league_id=league_id,
             season_id=season_id,
-            scope=scope)
+            scope=scope,
+            tournament=tournament)
         if payload is None:
             raise HTTPException(
                 status_code=404,
@@ -358,6 +432,8 @@ async def get_league_standings(
             standings=mapped,
             zones=payload.get("zones", []),
             total_count=payload["total_count"])
+    except UnknownTournamentError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except HTTPException:
         raise
     except Exception as exc:

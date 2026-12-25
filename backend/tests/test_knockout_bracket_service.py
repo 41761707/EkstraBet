@@ -259,7 +259,8 @@ class TestGetLeagueBracket(unittest.TestCase):
         table.assert_called_once_with(
             CHAMPIONS_LEAGUE_ID,
             _SEASON_ID,
-            "overall")
+            "overall",
+            None)
         self.assertEqual(payload["consumed_round_numbers"], [974])
         bracket = payload["brackets"][0]
         self.assertEqual(

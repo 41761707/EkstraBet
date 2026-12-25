@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 import pandas as pd
 
 from backend.database import get_db_connection
+from backend.repositories.date_window import game_date_window_sql
 
 
 # Rundy od tego numeru są fazą pucharową. Niższe zostają kolejką.
@@ -13,7 +16,9 @@ _KNOCKOUT_ROUND = 900
 
 def fetch_knockout_matches(
         league_id: int,
-        season_id: int) -> pd.DataFrame:
+        season_id: int,
+        date_from: date | None = None,
+        date_to: date | None = None) -> pd.DataFrame:
     """Return knockout matches for one league season.
 
     One select reads matches from round 900 up, both team names
@@ -56,16 +61,24 @@ def fetch_knockout_matches(
             AND m.season = %s
             AND m.round >= %s
     """
+    window_sql, window_params = game_date_window_sql(
+        date_from,
+        date_to,
+        "m.game_date")
+    query = query + window_sql
+    params = (league_id, season_id, _KNOCKOUT_ROUND) + window_params
     with get_db_connection() as conn:
         return pd.read_sql(
             query,
             conn,
-            params=(league_id, season_id, _KNOCKOUT_ROUND))
+            params=params)
 
 
 def count_unplayed_league_matches(
         league_id: int,
-        season_id: int) -> int:
+        season_id: int,
+        date_from: date | None = None,
+        date_to: date | None = None) -> int:
     """Count league-phase matches that have no result yet.
 
     A knockout round is 900 or above and is not counted. An empty
@@ -83,11 +96,16 @@ def count_unplayed_league_matches(
                 OR result = ''
                 OR result = '0')
     """
+    window_sql, window_params = game_date_window_sql(
+        date_from,
+        date_to)
+    query = query + window_sql
+    params = (league_id, season_id, _KNOCKOUT_ROUND) + window_params
     with get_db_connection() as conn:
         frame = pd.read_sql(
             query,
             conn,
-            params=(league_id, season_id, _KNOCKOUT_ROUND))
+            params=params)
     if frame.empty:
         return 0
     total = frame.iloc[0]["total"]

@@ -23,6 +23,9 @@ from backend.repositories.sport_league_repository import (
 from backend.services import odds_service, prediction_service
 from backend.services.match_score import map_score_resolution
 from backend.services.round_label import resolve_round_label
+from backend.services.season_tournament import date_window_is_empty
+from backend.services.season_tournament import intersect_date_bounds
+from backend.services.season_tournament import resolve_tournament_window
 from backend.sports.basketball.lineups import map_basketball_lineups
 from backend.sports.hockey.boxscore import map_hockey_boxscore
 from backend.sports.hockey.events import map_hockey_match_events
@@ -346,10 +349,22 @@ def get_league_matches(
     season_id: int,
     round_num: int | None = None,
     date_from: date | None = None,
-    date_to: date | None = None) -> list[dict[str, Any]] | None:
+    date_to: date | None = None,
+    tournament: str | None = None) -> list[dict[str, Any]] | None:
     """Return league matches or None when the league does not exist."""
     if not league_repository.league_exists(league_id):
         return None
+    window_from, window_to = resolve_tournament_window(
+        league_id,
+        season_id,
+        tournament)
+    date_from, date_to = intersect_date_bounds(
+        date_from,
+        date_to,
+        window_from,
+        window_to)
+    if date_window_is_empty(date_from, date_to):
+        return []
     frame = match_repository.fetch_league_matches(
         league_id=league_id,
         season_id=season_id,

@@ -7,6 +7,7 @@ from typing import Any
 import pandas as pd
 from backend.repositories import analytics_repository, league_repository
 from backend.services.round_label import resolve_round_label
+from backend.services.season_tournament import resolve_tournament_window
 
 def build_league_slug(name: str) -> str:
     """Build a URL slug from a league name."""
@@ -114,24 +115,38 @@ def get_league_seasons(league_id: int) -> list[dict[str, Any]] | None:
 
 def get_league_rounds(
     league_id: int,
-    season_id: int) -> list[dict[str, Any]] | None:
-    """Return rounds for a league season or None when the league is missing."""
+    season_id: int,
+    tournament: str | None = None) -> list[dict[str, Any]] | None:
+    """Return rounds for a league season, or None if missing."""
     if not league_repository.league_exists(league_id):
         return None
+    date_from, date_to = resolve_tournament_window(
+        league_id,
+        season_id,
+        tournament)
     frame = league_repository.fetch_rounds_for_league_season(
         league_id,
-        season_id)
+        season_id,
+        date_from,
+        date_to)
     special_rounds = league_repository.fetch_special_round_names()
     return _map_round_rows(frame, special_rounds)
 
 
 def get_league_characteristics(
     league_id: int,
-    season_id: int) -> dict[str, Any] | None:
+    season_id: int,
+    tournament: str | None = None) -> dict[str, Any] | None:
     """Return league OU/BTTS/1X2 distribution for a played season."""
+    date_from, date_to = resolve_tournament_window(
+        league_id,
+        season_id,
+        tournament)
     return analytics_repository.fetch_league_characteristics(
         league_id,
-        season_id)
+        season_id,
+        date_from,
+        date_to)
 
 
 def _map_season_rows(frame: pd.DataFrame) -> list[dict[str, Any]]:

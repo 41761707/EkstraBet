@@ -29,6 +29,9 @@ zakładasz **później** tymi samymi wartościami (sekcja 9.3).
   (nazwa usługi + standardowy port obrazu). Operator **nie** wybiera wolnego
   portu na VPS.
 - Certyfikat TLS dostarcza operator (istniejące pliki lub certbot) — ścieżki w nginx.
+- Publiczny adres aplikacji: `https://ekstrabet.radikey.pl`. Apex `radikey.pl`
+  nie jest hostem EkstraBet (zostaje na stronę portfolio). `APP_ORIGIN`,
+  `CORS_ORIGINS`, certyfikat i rekord DNS dotyczą subdomeny `ekstrabet`.
 
 ## 2. Użytkownik systemowy i katalog sekretów
 
@@ -134,7 +137,7 @@ Trwałe źródło: plik `.env` **w katalogu repozytorium obok** Compose
 ```bash
 cd /path/to/EkstraBet
 # Plik .env — same KEY=value, bez komentarzy:
-# APP_ORIGIN=https://twoja-domena
+# APP_ORIGIN=https://ekstrabet.radikey.pl
 # EKSTRABET_ENV_DIR=/etc/ekstrabet   # tylko gdy nie używasz domyślnego /etc/ekstrabet
 
 chown radikey:radikey /path/to/EkstraBet/.env
@@ -202,7 +205,7 @@ ACCESS_TOKEN_EXPIRE_MINUTES=1440
 EKSTRABET_ML_PREVIEW=false
 
 # Ten sam origin co APP_ORIGIN z sekcji 6 (JSON list, bez *):
-CORS_ORIGINS=["https://twoja-domena"]
+CORS_ORIGINS=["https://ekstrabet.radikey.pl"]
 CORS_METHODS=["GET","POST","PUT","DELETE"]
 # Compose i tak ustawi TRUSTED_HOSTS; dla jasności możesz mieć:
 TRUSTED_HOSTS=["api","127.0.0.1","localhost"]
@@ -261,7 +264,9 @@ Pełny test HTTPS z Next.js zrobisz po sekcji 9.4. Teraz wystarczy poprawny
 `nginx -t` i certyfikaty na miejscu.
 
 **Cloudflare:** w Dashboard ustaw **Full (strict)**. Cert na VPS jak zwykle (np.
-`/etc/ssl/domena.crt`) — osobna konfiguracja nginx pod CF nie jest potrzebna.
+`/etc/ssl/ekstrabet.radikey.pl.crt`) — osobna konfiguracja nginx pod CF nie jest
+potrzebna. Rekord DNS aplikacji to host `ekstrabet` w strefie `radikey.pl`, nie
+apex.
 
 ```bash
 sudo apt install -y nginx
@@ -269,7 +274,9 @@ sudo apt install -y nginx
 cd /path/to/EkstraBet
 sudo cp deploy/nginx/ekstrabet-site.conf.example \
   /etc/nginx/sites-available/ekstrabet
-# Edytuj: server_name, ścieżki ssl_certificate / ssl_certificate_key
+# Edytuj: server_name na ekstrabet.radikey.pl oraz ścieżki certyfikatu
+# tej subdomeny. Szablon w repo może jeszcze wskazywać apex — na VPS
+# ustaw host aplikacji, nie radikey.pl.
 sudo ln -sf /etc/nginx/sites-available/ekstrabet /etc/nginx/sites-enabled/ekstrabet
 sudo nginx -t
 sudo systemctl reload nginx
@@ -282,8 +289,8 @@ starszej kopii, dopisz te dyrektywy i `sudo nginx -t && sudo systemctl reload ng
 
 Sprawdzenia (po starcie frontendu w 9.4):
 
-- `curl -I http://example.com` → `301` na HTTPS;
-- `curl -IK https://example.com` → `200`/`3xx` z Next.js; nagłówki
+- `curl -I http://ekstrabet.radikey.pl` → `301` na HTTPS;
+- `curl -IK https://ekstrabet.radikey.pl` → `200`/`3xx` z Next.js; nagłówki
   `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `X-Frame-Options`, CSP;
 - z zewnątrz zamknięte: `3000`, `8000`, `3306` (np. skan portów / `nc`);
 - brak publicznego location nginx do FastAPI.
@@ -656,7 +663,7 @@ WorkingDirectory=/path/to/EkstraBet
 Environment=BACKUP_ENV_FILE=/etc/ekstrabet/backup.env
 # APP_ORIGIN: Compose czyta trwały .env z WorkingDirectory (sekcja 6);
 # Environment= poniżej tylko jeśli .env jeszcze nie ma APP_ORIGIN
-# Environment=APP_ORIGIN=https://twoja-domena
+# Environment=APP_ORIGIN=https://ekstrabet.radikey.pl
 ExecStart=/path/to/EkstraBet/scripts/backup_mysql.sh
 Nice=10
 ```
@@ -821,13 +828,13 @@ docker compose -f compose.production.yml exec -T api \
   python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=5)"
 
 # 4) HTTPS przez nginx (po podłączeniu certyfikatu)
-curl -fsSI https://twoja-domena/ | head -n 20
-curl -fsS https://twoja-domena/api/health
+curl -fsSI https://ekstrabet.radikey.pl/ | head -n 20
+curl -fsS https://ekstrabet.radikey.pl/api/health
 
 # 5) Bez cookie → 401 (middleware Next łapie /api/* poza api/health i api/auth
 #    zanim BFF oceni allowlistę — bez sesji zawsze 401, nie 403)
 curl -sS -o /dev/null -w '%{http_code}\n' \
-  https://twoja-domena/api/backend/leagues
+  https://ekstrabet.radikey.pl/api/backend/leagues
 # Oczekiwane: 401 (nie 502/504)
 
 # 6) Login (konta zamkniętej grupy) — ręcznie w przeglądarce:
@@ -860,8 +867,10 @@ nie zapisuj do repozytorium.
 ### 12.6 Przełączenie DNS i HSTS
 
 1. Smoke (12.4) OK na stacku z poprawnym TLS.
-2. Ustaw DNS A/AAAA na publiczny IP VPS (TTL świadomie krótki przy pierwszym cutover).
-3. Po propagacji powtórz `curl -fsSI https://twoja-domena/` oraz login w przeglądarce.
+2. Ustaw DNS A/AAAA hosta `ekstrabet.radikey.pl` na publiczny IP VPS
+   (albo rekord Cloudflare tej subdomeny). Nie kieruj apex `radikey.pl`
+   na EkstraBet. TTL świadomie krótki przy pierwszym cutover.
+3. Po propagacji powtórz `curl -fsSI https://ekstrabet.radikey.pl/` oraz login w przeglądarce.
 4. Dopiero wtedy włącz HSTS w nginx (sekcja 8), `nginx -t`, `systemctl reload nginx`.
 5. Włącz / potwierdź timer backupu (sekcja 11.3), jeśli jeszcze nie działał na tym hoście.
 
@@ -936,7 +945,7 @@ cd /path/to/EkstraBet
 # Compose / kolejne up czytają APP_ORIGIN z trwałego .env (12.1) — bez export
 docker compose -f compose.production.yml ps
 curl -fsS http://127.0.0.1:3000/api/health
-curl -fsSI https://twoja-domena/api/health | head -n 15
+curl -fsSI https://ekstrabet.radikey.pl/api/health | head -n 15
 ```
 
 ### 12.10 Checklista SZP-72
@@ -973,7 +982,7 @@ Operator / data: ________________ / __________
 
 - [ ] Skan portów z zewnątrz: `3000`, `8000`, `3306` zamknięte (tylko 22/80/443)
 - [ ] Chroniony endpoint przez BFF bez cookie → `401`
-  (np. `https://domena/api/backend/leagues`)
+  (np. `https://ekstrabet.radikey.pl/api/backend/leagues`)
 - [ ] OpenAPI produkcyjnie wyłączone: `/docs`, `/redoc`, `/openapi.json`
   niedostępne publicznie
 

@@ -1,21 +1,24 @@
 import Link from "next/link";
 import { leaguePath } from "@/lib/leaguePaths";
-import type { LeagueRound } from "@/types/api";
+import type { LeagueRound, LeagueTournamentKey } from "@/types/api";
 
 interface LeagueRoundSelectorProps {
   leagueSlug: string;
   seasonId: number;
   rounds: LeagueRound[];
   selectedRound: number;
+  tournament?: LeagueTournamentKey;
 }
 
 function buildLeagueHref(
   leagueSlug: string,
   seasonId: number,
   roundNumber: number,
+  tournament?: LeagueTournamentKey,
 ): string {
   return leaguePath(leagueSlug, {
     season_id: seasonId,
+    tournament,
     round: roundNumber,
   });
 }
@@ -25,6 +28,7 @@ export function LeagueRoundSelector({
   seasonId,
   rounds,
   selectedRound,
+  tournament,
 }: LeagueRoundSelectorProps) {
   if (rounds.length === 0) {
     return null;
@@ -39,7 +43,12 @@ export function LeagueRoundSelector({
           return (
             <Link
               key={round.round_number}
-              href={buildLeagueHref(leagueSlug, seasonId, round.round_number)}
+              href={buildLeagueHref(
+                leagueSlug,
+                seasonId,
+                round.round_number,
+                tournament,
+              )}
               scroll={false}
               className={`rounded-full px-3 py-1.5 text-sm transition ${
                 isActive

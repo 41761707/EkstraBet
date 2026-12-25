@@ -56,6 +56,8 @@ import type {
   LeagueMatchesListResponse,
   LeagueBracketResponse,
   LeagueRoundsListResponse,
+  LeagueTournamentsResponse,
+  LeagueTournamentKey,
   LeaguesListResponse,
   LeagueStandingsResponse,
   LeaderboardResponse,
@@ -198,38 +200,55 @@ export async function getLeagueMatches(
   leagueId: number,
   seasonId: number,
   round?: number,
+  tournament?: LeagueTournamentKey,
 ): Promise<LeagueMatchesListResponse> {
   return fetchApi<LeagueMatchesListResponse>(`/leagues/${leagueId}/matches`, {
     season_id: seasonId,
     round,
+    tournament,
   });
 }
 
 export async function getLeagueRounds(
   leagueId: number,
   seasonId: number,
+  tournament?: LeagueTournamentKey,
 ): Promise<LeagueRoundsListResponse> {
   return fetchApi<LeagueRoundsListResponse>(
     `/leagues/${leagueId}/rounds/${seasonId}`,
+    { tournament },
+  );
+}
+
+export async function getLeagueTournaments(
+  leagueId: number,
+  seasonId: number,
+): Promise<LeagueTournamentsResponse> {
+  return fetchApi<LeagueTournamentsResponse>(
+    `/leagues/${leagueId}/tournaments`,
+    { season_id: seasonId },
   );
 }
 
 export async function getLeagueBracket(
   leagueId: number,
   seasonId: number,
+  tournament?: LeagueTournamentKey,
 ): Promise<LeagueBracketResponse> {
   return fetchApi<LeagueBracketResponse>(`/leagues/${leagueId}/bracket`, {
     season_id: seasonId,
+    tournament,
   });
 }
 
 export async function getLeagueCharacteristics(
   leagueId: number,
   seasonId: number,
+  tournament?: LeagueTournamentKey,
 ): Promise<LeagueCharacteristics> {
   return fetchApi<LeagueCharacteristics>(
     `/leagues/${leagueId}/characteristics`,
-    { season_id: seasonId },
+    { season_id: seasonId, tournament },
   );
 }
 
@@ -248,12 +267,14 @@ export async function getLeagueStandings(
   leagueId: number,
   seasonId: number,
   scope: StandingScope = "overall",
+  tournament?: LeagueTournamentKey,
 ): Promise<LeagueStandingsResponse> {
   return fetchApi<LeagueStandingsResponse>(
     `/leagues/${leagueId}/standings`,
     {
       season_id: seasonId,
       scope,
+      tournament,
     },
   );
 }

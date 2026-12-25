@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect, unstable_rethrow } from "next/navigation";
 import { ExpandableSection } from "@/components/ExpandableSection";
 import { KnockoutBracket } from "@/components/leagues/KnockoutBracket";
 import { LeagueCharacteristicsSection } from "@/components/leagues/LeagueCharacteristicsSection";
@@ -7,6 +7,7 @@ import { LeagueHeader } from "@/components/leagues/LeagueHeader";
 import { LeaguePlayerScoringSection } from "@/components/leagues/LeaguePlayerScoringSection";
 import { LeagueRatingProgressSection } from "@/components/leagues/LeagueRatingProgressSection";
 import { LeagueRoundSelector } from "@/components/leagues/LeagueRoundSelector";
+import { LeagueTournamentSelector } from "@/components/leagues/LeagueTournamentSelector";
 import { LeagueStandingsSection } from "@/components/leagues/LeagueStandingsSection";
 import { LeagueTeamComparisonsSection } from "@/components/leagues/LeagueTeamComparisonsSection";
 import { ProjectedSeasonStandingsSection } from "@/components/leagues/ProjectedSeasonStandingsSection";
@@ -22,11 +23,14 @@ import {
   getLeagueMatches,
   getLeagueRounds,
   getLeagueStandings,
+  getLeagueTournaments,
   resolveLeagueId,
 } from "@/lib/api";
 import { leaguePath } from "@/lib/leaguePaths";
 import type {
   LeagueRound,
+  LeagueTournament,
+  LeagueTournamentKey,
   OuBttsStandingRow,
   TraditionalStandingRow,
 } from "@/types/api";
@@ -74,6 +78,27 @@ function roundsOutsideBracket(
   return rounds.filter((round) => !consumed.has(round.round_number));
 }
 
+function pickTournament(
+  tournaments: LeagueTournament[],
+  defaultTournament: LeagueTournamentKey | null,
+  requestedTournament?: string,
+): LeagueTournamentKey | undefined {
+  if (tournaments.length === 0) {
+    return undefined;
+  }
+
+  if (requestedTournament === "apertura" || requestedTournament === "clausura") {
+    const requested = tournaments.find(
+      (tournament) => tournament.key === requestedTournament,
+    );
+    if (requested) {
+      return requested.key;
+    }
+  }
+
+  return defaultTournament ?? tournaments[0]?.key;
+}
+
 function pickRoundNumber(
   rounds: LeagueRound[],
   requestedRound?: string,
@@ -114,7 +139,11 @@ export default async function LeaguePage({
 }: LeaguePageProps) {
   const { leagueId } = await params;
   const resolvedSearchParams = await searchParams;
-  const { season_id: seasonIdParam, round: roundParam } = resolvedSearchParams;
+  const {
+    season_id: seasonIdParam,
+    round: roundParam,
+    tournament: tournamentParam,
+  } = resolvedSearchParams;
 
   let resolvedId: number | null;
   try {
@@ -178,9 +207,28 @@ export default async function LeaguePage({
       );
     }
 
+    const tournamentsResponse = await getLeagueTournaments(
+      league.id,
+      selectedSeasonId,
+    );
+    const selectedTournament = pickTournament(
+      tournamentsResponse.tournaments,
+      tournamentsResponse.default_tournament,
+      tournamentParam,
+    );
+    if (selectedTournament && tournamentParam !== selectedTournament) {
+      redirect(
+        leaguePath(league.slug, {
+          season_id: selectedSeasonId,
+          tournament: selectedTournament,
+          round: roundParam,
+        }),
+      );
+    }
+
     const [roundsResponse, bracketResponse] = await Promise.all([
-      getLeagueRounds(league.id, selectedSeasonId),
-      getLeagueBracket(league.id, selectedSeasonId),
+      getLeagueRounds(league.id, selectedSeasonId, selectedTournament),
+      getLeagueBracket(league.id, selectedSeasonId, selectedTournament),
     ]);
     const visibleRounds = roundsOutsideBracket(
       roundsResponse.rounds,
@@ -197,18 +245,37 @@ export default async function LeaguePage({
       characteristicsResult,
     ] = await Promise.all([
       selectedRound !== null
-        ? getLeagueMatches(league.id, selectedSeasonId, selectedRound)
+        ? getLeagueMatches(
+            league.id,
+            selectedSeasonId,
+            selectedRound,
+            selectedTournament,
+          )
         : Promise.resolve({
             matches: [],
             total_count: 0,
             league_id: league.id,
             season_id: selectedSeasonId,
           }),
-      getLeagueStandings(league.id, selectedSeasonId, "overall"),
-      getLeagueStandings(league.id, selectedSeasonId, "home"),
-      getLeagueStandings(league.id, selectedSeasonId, "away"),
-      getLeagueStandings(league.id, selectedSeasonId, "ou_btts"),
-      getLeagueCharacteristics(league.id, selectedSeasonId).catch(() => null),
+      getLeagueStandings(
+        league.id,
+        selectedSeasonId,
+        "overall",
+        selectedTournament,
+      ),
+      getLeagueStandings(league.id, selectedSeasonId, "home", selectedTournament),
+      getLeagueStandings(league.id, selectedSeasonId, "away", selectedTournament),
+      getLeagueStandings(
+        league.id,
+        selectedSeasonId,
+        "ou_btts",
+        selectedTournament,
+      ),
+      getLeagueCharacteristics(
+        league.id,
+        selectedSeasonId,
+        selectedTournament,
+      ).catch(() => null),
     ]);
 
     const overall = overallStandings.standings as TraditionalStandingRow[];
@@ -261,6 +328,15 @@ export default async function LeaguePage({
           </div>
         </section>
 
+        {selectedTournament ? (
+          <LeagueTournamentSelector
+            leagueSlug={league.slug}
+            seasonId={selectedSeasonId}
+            tournaments={tournamentsResponse.tournaments}
+            selectedTournament={selectedTournament}
+          />
+        ) : null}
+
         <KnockoutBracket
           brackets={bracketResponse.brackets}
           leagueId={league.id}
@@ -273,6 +349,7 @@ export default async function LeaguePage({
             seasonId={selectedSeasonId}
             rounds={visibleRounds}
             selectedRound={selectedRound}
+            tournament={selectedTournament}
           />
         ) : null}
 
@@ -372,6 +449,7 @@ export default async function LeaguePage({
       </div>
     );
   } catch (error) {
+    unstable_rethrow(error);
     if (error instanceof ApiError && error.status === 404) {
       notFound();
     }

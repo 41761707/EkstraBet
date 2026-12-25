@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 from datetime import date
+from typing import Literal
 
 from pydantic import BaseModel, Field
+
+
+TournamentKey = Literal["apertura", "clausura"]
 
 
 class LeagueSummary(BaseModel):
@@ -79,3 +83,23 @@ class LeagueRoundsListResponse(BaseModel):
 
     rounds: list[LeagueRoundResponse] = Field(..., description="Round list")
     total_count: int = Field(..., description="Total number of rounds")
+
+
+class LeagueTournamentResponse(BaseModel):
+    """One half of a double-tournament season."""
+
+    key: TournamentKey = Field(..., description="Tournament key")
+    label: str = Field(..., description="Display label")
+
+
+class LeagueTournamentsResponse(BaseModel):
+    """Response model for GET /leagues/{league_id}/tournaments."""
+
+    league_id: int = Field(..., description="League ID")
+    season_id: int = Field(..., description="Season ID")
+    tournaments: list[LeagueTournamentResponse] = Field(
+        ...,
+        description="Apertura and Clausura when the season is split")
+    default_tournament: TournamentKey | None = Field(
+        None,
+        description="Tournament of the latest match, or null")
