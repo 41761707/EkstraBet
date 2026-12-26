@@ -9,6 +9,7 @@ import {
 } from "@/lib/format";
 import {
   FOOTBALL_SPORT_ID,
+  type FootballMatchPeriod,
   type MatchSummary,
   type PredictionPreviewResponse,
   type TeamFormResult,
@@ -107,6 +108,29 @@ export interface FootballMatchCardInput {
   headToHeadMeetings: MatchSummary[];
   homeHistory: TeamSeasonMatchPoint[];
   awayHistory: TeamSeasonMatchPoint[];
+}
+
+/** Infographic form stays full-match so a half score is not shown as the result. */
+export function footballMatchCardHistories(
+  analysisPeriod: FootballMatchPeriod,
+  analysisHomeHistory: TeamSeasonMatchPoint[],
+  analysisAwayHistory: TeamSeasonMatchPoint[],
+  fullHomeHistory: TeamSeasonMatchPoint[],
+  fullAwayHistory: TeamSeasonMatchPoint[],
+): {
+  homeHistory: TeamSeasonMatchPoint[];
+  awayHistory: TeamSeasonMatchPoint[];
+} {
+  if (analysisPeriod === "full") {
+    return {
+      homeHistory: analysisHomeHistory,
+      awayHistory: analysisAwayHistory,
+    };
+  }
+  return {
+    homeHistory: fullHomeHistory,
+    awayHistory: fullAwayHistory,
+  };
 }
 
 export function buildFootballMatchCard(

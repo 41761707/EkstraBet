@@ -13,6 +13,7 @@ from backend.services.match_service import (
     get_league_matches,
     get_match_details,
     search_matches)
+from backend.sports.football.match_period import FootballMatchPeriod
 
 
 class TestMatchService(unittest.TestCase):
@@ -24,12 +25,19 @@ class TestMatchService(unittest.TestCase):
             return_value=[])
         self.addCleanup(patcher.stop)
         self.hockey_score_charts = patcher.start()
+        half_stats_patcher = patch(
+            "backend.services.match_service.match_repository"
+            ".fetch_football_match_half_stats",
+            return_value=pd.DataFrame())
+        self.addCleanup(half_stats_patcher.stop)
+        self.fetch_half_stats = half_stats_patcher.start()
 
     def _sample_match_frame(self) -> pd.DataFrame:
         return pd.DataFrame([{
             "id": 100,
             "league_id": 1,
             "season_id": 12,
+            "sport_id": 1,
             "round": 5,
             "game_date": datetime(2025, 3, 15, 18, 0),
             "result": "1",
@@ -219,6 +227,8 @@ class TestMatchService(unittest.TestCase):
         self.assertEqual(len(details["odds"]), 1)
         self.assertIsNotNone(details["stats"])
         self.assertEqual(details["stats"]["home_xg"], 1.8)
+        self.assertEqual(details["stats_by_period"]["full"], details["stats"])
+        self.assertIsNone(details["stats_by_period"]["first_half"])
         self.assertEqual(details["head_to_head"]["played"], 0)
         self.assertEqual(details["model_assessments"], [])
         self.assertIsNone(details["hockey_lineups"])
@@ -934,7 +944,211 @@ class TestMatchService(unittest.TestCase):
         self.assertIsNone(details.get("hockey_lineups"))
         mock_fetch_lineups.assert_called_once_with(100)
 
+    def _half_stats_row(
+            self,
+            period: int,
+            **overrides: object) -> dict[str, object]:
+        row: dict[str, object] = {
+            "match_id": 100,
+            "period": period,
+            "home_team_goals": 1,
+            "away_team_goals": 0,
+            "home_team_xg": 0.8,
+            "away_team_xg": 0.3,
+            "home_team_bp": 55,
+            "away_team_bp": 45,
+            "home_team_sc": 7,
+            "away_team_sc": 3,
+            "home_team_sog": 3,
+            "away_team_sog": 1,
+            "home_team_fk": 4,
+            "away_team_fk": 5,
+            "home_team_ck": 2,
+            "away_team_ck": 1,
+            "home_team_off": 1,
+            "away_team_off": 0,
+            "home_team_fouls": 6,
+            "away_team_fouls": 7,
+            "home_team_yc": 1,
+            "away_team_yc": 0,
+            "home_team_rc": 0,
+            "away_team_rc": 0}
+        row.update(overrides)
+        return row
 
+    def _patch_match_details_deps(self) -> None:
+        patches = [
+            patch(
+                "backend.services.match_service.league_repository"
+                ".fetch_special_round_names",
+                return_value={}),
+            patch(
+                "backend.services.match_service.match_repository"
+                ".fetch_team_matches_before_date",
+                return_value=pd.DataFrame()),
+            patch(
+                "backend.services.match_service.match_repository"
+                ".fetch_head_to_head_for_match",
+                return_value=pd.DataFrame()),
+            patch(
+                "backend.services.match_service._league_has_player_stats",
+                return_value=False),
+            patch(
+                "backend.services.match_service.odds_service"
+                ".get_match_odds_items",
+                return_value=[]),
+            patch(
+                "backend.services.match_service.prediction_service"
+                ".get_match_prediction_analysis",
+                return_value=None),
+            patch(
+                "backend.services.match_service.prediction_service"
+                ".get_match_final_predictions",
+                return_value=[]),
+            patch(
+                "backend.services.match_service.match_assessment_repository"
+                ".fetch_match_assessments",
+                return_value=pd.DataFrame())]
+        for item in patches:
+            item.start()
+            self.addCleanup(item.stop)
+
+    @patch(
+        "backend.services.match_service.match_repository.fetch_match_by_id")
+    def test_get_match_details_maps_full_football_period_stats(
+            self,
+            mock_fetch_match: unittest.mock.MagicMock) -> None:
+        self._patch_match_details_deps()
+        mock_fetch_match.return_value = self._sample_match_frame()
+        self.fetch_half_stats.return_value = pd.DataFrame([
+            self._half_stats_row(1, home_team_goals=1, away_team_goals=0),
+            self._half_stats_row(2, home_team_goals=1, away_team_goals=1),
+            self._half_stats_row(3, home_team_goals=0, away_team_goals=0)])
+
+        details = get_match_details(100)
+
+        assert details is not None
+        stats_by_period = details["stats_by_period"]
+        assert stats_by_period is not None
+        self.assertEqual(details["stats"]["home_goals"], 2)
+        self.assertEqual(stats_by_period["full"], details["stats"])
+        self.assertEqual(stats_by_period["first_half"]["home_goals"], 1)
+        self.assertEqual(stats_by_period["second_half"]["away_goals"], 1)
+        self.assertEqual(stats_by_period["extra_time"]["home_goals"], 0)
+        self.assertEqual(details["analysis_period"], "full")
+        self.fetch_half_stats.assert_called_once_with(100)
+
+    @patch(
+        "backend.services.match_service.match_repository.fetch_match_by_id")
+    def test_get_match_details_keeps_partial_period_nulls(
+            self,
+            mock_fetch_match: unittest.mock.MagicMock) -> None:
+        self._patch_match_details_deps()
+        mock_fetch_match.return_value = self._sample_match_frame()
+        self.fetch_half_stats.return_value = pd.DataFrame([
+            self._half_stats_row(
+                1,
+                home_team_xg=None,
+                away_team_rc=None,
+                home_team_ck=0),
+            self._half_stats_row(
+                2,
+                home_team_goals=None,
+                away_team_goals=None,
+                home_team_xg=None,
+                away_team_xg=None,
+                home_team_bp=None,
+                away_team_bp=None,
+                home_team_sc=None,
+                away_team_sc=None,
+                home_team_sog=None,
+                away_team_sog=None,
+                home_team_fk=None,
+                away_team_fk=None,
+                home_team_ck=None,
+                away_team_ck=None,
+                home_team_off=None,
+                away_team_off=None,
+                home_team_fouls=None,
+                away_team_fouls=None,
+                home_team_yc=None,
+                away_team_yc=None,
+                home_team_rc=None,
+                away_team_rc=None)])
+
+        details = get_match_details(100)
+
+        assert details is not None
+        stats_by_period = details["stats_by_period"]
+        assert stats_by_period is not None
+        first_half = stats_by_period["first_half"]
+        assert first_half is not None
+        self.assertIsNone(first_half["home_xg"])
+        self.assertIsNone(first_half["away_red_cards"])
+        self.assertEqual(first_half["home_corners"], 0)
+        self.assertIsNone(stats_by_period["second_half"])
+        self.assertIsNone(stats_by_period["extra_time"])
+        self.assertEqual(stats_by_period["full"], details["stats"])
+
+    @patch(
+        "backend.services.match_service.match_repository"
+        ".fetch_hockey_match_events",
+        return_value=pd.DataFrame())
+    @patch(
+        "backend.services.match_service.match_repository"
+        ".fetch_hockey_match_boxscore",
+        return_value=(pd.DataFrame(), pd.DataFrame()))
+    @patch(
+        "backend.services.match_service.match_repository"
+        ".fetch_hockey_match_lineups",
+        return_value=pd.DataFrame())
+    @patch(
+        "backend.services.match_service.match_repository"
+        ".fetch_hockey_player_predictions",
+        return_value=pd.DataFrame())
+    @patch(
+        "backend.services.match_service.match_repository.fetch_match_by_id")
+    def test_get_match_details_omits_period_stats_for_hockey(
+            self,
+            mock_fetch_match: unittest.mock.MagicMock,
+            _mock_fetch_props: unittest.mock.MagicMock,
+            _mock_fetch_lineups: unittest.mock.MagicMock,
+            _mock_fetch_boxscore: unittest.mock.MagicMock,
+            _mock_fetch_events: unittest.mock.MagicMock) -> None:
+        self._patch_match_details_deps()
+        frame = self._sample_match_frame()
+        frame["sport_id"] = 2
+        mock_fetch_match.return_value = frame
+
+        details = get_match_details(100)
+
+        assert details is not None
+        self.assertIsNone(details["stats"])
+        self.assertIsNone(details["stats_by_period"])
+        self.fetch_half_stats.assert_not_called()
+
+    @patch(
+        "backend.services.match_service.match_repository"
+        ".fetch_basketball_match_lineups",
+        return_value=pd.DataFrame())
+    @patch(
+        "backend.services.match_service.match_repository.fetch_match_by_id")
+    def test_get_match_details_omits_period_stats_for_basketball(
+            self,
+            mock_fetch_match: unittest.mock.MagicMock,
+            _mock_fetch_lineups: unittest.mock.MagicMock) -> None:
+        self._patch_match_details_deps()
+        frame = self._sample_match_frame()
+        frame["sport_id"] = 3
+        mock_fetch_match.return_value = frame
+
+        details = get_match_details(100)
+
+        assert details is not None
+        self.assertIsNotNone(details["stats"])
+        self.assertEqual(details["stats"]["home_xg"], 1.8)
+        self.assertIsNone(details["stats_by_period"])
+        self.fetch_half_stats.assert_not_called()
 
     def _unplayed_hockey_frame(self) -> pd.DataFrame:
         """Return one upcoming NHL match."""
@@ -1115,6 +1329,213 @@ class TestMatchService(unittest.TestCase):
         self.assertEqual(props["home"][0]["lines"][0]["event_id"], 190)
         self.assertEqual(props["home"][0]["lines"][1]["probability"], 26.0)
         self.assertEqual(props["away"], [])
+
+    def _history_frame(
+            self,
+            *,
+            home_goals: int,
+            away_goals: int,
+            result: str) -> pd.DataFrame:
+        return pd.DataFrame([{
+            "id": 90,
+            "league_id": 1,
+            "season_id": 12,
+            "sport_id": 1,
+            "round": 4,
+            "game_date": datetime(2025, 3, 1, 18, 0),
+            "result": result,
+            "home_team_goals": home_goals,
+            "away_team_goals": away_goals,
+            "home_id": 10,
+            "home_name": "Legia",
+            "home_shortcut": "LEG",
+            "away_id": 30,
+            "away_name": "Cracovia",
+            "away_shortcut": "CRA",
+            "home_team_sc": 8,
+            "away_team_sc": 5,
+            "home_team_sog": 3,
+            "away_team_sog": 2,
+            "home_team_ck": 4,
+            "away_team_ck": 1,
+            "home_team_off": 1,
+            "away_team_off": 0,
+            "home_team_yc": 1,
+            "away_team_yc": 2,
+            "home_team_rc": 0,
+            "away_team_rc": 0,
+            "home_team_fouls": 9,
+            "away_team_fouls": 10}])
+
+    @patch(
+        "backend.services.match_service.match_repository.fetch_match_by_id")
+    def test_get_match_details_maps_period_histories(
+            self,
+            mock_fetch_match: unittest.mock.MagicMock) -> None:
+        self._patch_match_details_deps()
+        mock_fetch_match.return_value = self._sample_match_frame()
+        history = self._history_frame(
+            home_goals=0,
+            away_goals=1,
+            result="1")
+        with patch(
+                "backend.services.match_service.match_repository"
+                ".fetch_team_matches_before_date",
+                return_value=history) as mock_history:
+            details = get_match_details(
+                100,
+                match_period=FootballMatchPeriod.SECOND_HALF)
+        assert details is not None
+        self.assertEqual(details["analysis_period"], "second_half")
+        self.assertEqual(details["stats"]["home_goals"], 2)
+        self.assertEqual(details["result"], "1")
+        home_point = details["home_team_history"][0]
+        self.assertEqual(home_point["home_goals"], 0)
+        self.assertEqual(home_point["away_goals"], 1)
+        self.assertEqual(home_point["result"], "L")
+        self.assertEqual(
+            mock_history.call_args_list[0].kwargs["match_period"],
+            FootballMatchPeriod.SECOND_HALF)
+
+    @patch(
+        "backend.services.match_service.match_repository.fetch_match_by_id")
+    def test_get_match_details_uses_period_head_to_head(
+            self,
+            mock_fetch_match: unittest.mock.MagicMock) -> None:
+        self._patch_match_details_deps()
+        mock_fetch_match.return_value = self._sample_match_frame()
+        h2h = self._history_frame(
+            home_goals=0,
+            away_goals=1,
+            result="1")
+        h2h.loc[0, "away_id"] = 20
+        h2h.loc[0, "away_name"] = "Lech"
+        with patch(
+                "backend.services.match_service.match_repository"
+                ".fetch_head_to_head_for_match",
+                return_value=h2h) as mock_fetch_h2h:
+            details = get_match_details(
+                100,
+                match_period=FootballMatchPeriod.FIRST_HALF)
+
+        assert details is not None
+        self.assertEqual(
+            mock_fetch_h2h.call_args.kwargs["match_period"],
+            FootballMatchPeriod.FIRST_HALF)
+        summary = details["head_to_head"]
+        self.assertEqual(summary["played"], 1)
+        self.assertEqual(summary["wins"], 0)
+        self.assertEqual(summary["draws"], 0)
+        self.assertEqual(summary["losses"], 1)
+        self.assertEqual(summary["goals_for"], 0)
+        self.assertEqual(summary["goals_conceded"], 1)
+        meeting = summary["meetings"][0]
+        self.assertEqual(meeting["home_goals"], 0)
+        self.assertEqual(meeting["away_goals"], 1)
+        self.assertEqual(meeting["result"], "2")
+        self.assertIsNone(meeting["score_resolution"])
+
+    @patch(
+        "backend.services.match_service.match_repository.fetch_match_by_id")
+    def test_get_match_details_drops_period_h2h_without_goals(
+            self,
+            mock_fetch_match: unittest.mock.MagicMock) -> None:
+        self._patch_match_details_deps()
+        mock_fetch_match.return_value = self._sample_match_frame()
+        h2h = self._history_frame(
+            home_goals=0,
+            away_goals=1,
+            result="1")
+        h2h.loc[0, "home_team_goals"] = None
+        with patch(
+                "backend.services.match_service.match_repository"
+                ".fetch_head_to_head_for_match",
+                return_value=h2h):
+            details = get_match_details(
+                100,
+                match_period=FootballMatchPeriod.FIRST_HALF)
+
+        assert details is not None
+        self.assertEqual(details["head_to_head"]["played"], 0)
+        self.assertEqual(details["head_to_head"]["meetings"], [])
+
+    @patch(
+        "backend.services.match_service.match_repository"
+        ".fetch_hockey_match_events",
+        return_value=pd.DataFrame())
+    @patch(
+        "backend.services.match_service.match_repository"
+        ".fetch_hockey_match_boxscore",
+        return_value=(pd.DataFrame(), pd.DataFrame()))
+    @patch(
+        "backend.services.match_service.match_repository"
+        ".fetch_hockey_match_lineups",
+        return_value=pd.DataFrame())
+    @patch(
+        "backend.services.match_service.match_repository"
+        ".fetch_hockey_player_predictions",
+        return_value=pd.DataFrame())
+    @patch(
+        "backend.services.match_service.match_repository.fetch_match_by_id")
+    def test_get_match_details_keeps_hockey_history_full(
+            self,
+            mock_fetch_match: unittest.mock.MagicMock,
+            _mock_fetch_props: unittest.mock.MagicMock,
+            _mock_fetch_lineups: unittest.mock.MagicMock,
+            _mock_fetch_boxscore: unittest.mock.MagicMock,
+            _mock_fetch_events: unittest.mock.MagicMock) -> None:
+        self._patch_match_details_deps()
+        frame = self._sample_match_frame()
+        frame["sport_id"] = 2
+        mock_fetch_match.return_value = frame
+        with patch(
+                "backend.services.match_service.match_repository"
+                ".fetch_team_matches_before_date",
+                return_value=pd.DataFrame()) as mock_history:
+            with patch(
+                    "backend.services.match_service.match_repository"
+                    ".fetch_head_to_head_for_match",
+                    return_value=pd.DataFrame()) as mock_h2h:
+                details = get_match_details(
+                    100,
+                    match_period=FootballMatchPeriod.FIRST_HALF)
+        assert details is not None
+        self.assertEqual(details["analysis_period"], "full")
+        self.assertIsNone(details["stats_by_period"])
+        self.assertEqual(
+            mock_history.call_args_list[0].kwargs["match_period"],
+            FootballMatchPeriod.FULL)
+        self.assertEqual(
+            mock_h2h.call_args.kwargs["match_period"],
+            FootballMatchPeriod.FULL)
+
+    @patch(
+        "backend.services.match_service.match_repository"
+        ".fetch_basketball_match_lineups",
+        return_value=pd.DataFrame())
+    @patch(
+        "backend.services.match_service.match_repository.fetch_match_by_id")
+    def test_get_match_details_keeps_basketball_history_full(
+            self,
+            mock_fetch_match: unittest.mock.MagicMock,
+            _mock_fetch_lineups: unittest.mock.MagicMock) -> None:
+        self._patch_match_details_deps()
+        frame = self._sample_match_frame()
+        frame["sport_id"] = 3
+        mock_fetch_match.return_value = frame
+        with patch(
+                "backend.services.match_service.match_repository"
+                ".fetch_team_matches_before_date",
+                return_value=pd.DataFrame()) as mock_history:
+            details = get_match_details(
+                100,
+                match_period=FootballMatchPeriod.FIRST_HALF)
+        assert details is not None
+        self.assertEqual(details["analysis_period"], "full")
+        self.assertIsNone(details["stats_by_period"])
+        self.assertEqual(
+            mock_history.call_args_list[0].kwargs["match_period"],
+            FootballMatchPeriod.FULL)
 
 
 class TestMatchSearchService(unittest.TestCase):

@@ -1,10 +1,15 @@
 import { MatchCard } from "@/components/MatchCard";
+import { matchPrematchH2hEmptyCopy } from "@/components/matches/matchPrematchPeriod";
 import {
   h2hOverLine,
   summarizeDisplayedHeadToHead,
 } from "@/components/matches/prematchHeadToHeadSummary";
 import { StatusMessage } from "@/components/StatusMessage";
-import type { HeadToHeadSummary, MatchSummary } from "@/types/api";
+import type {
+  FootballMatchPeriod,
+  HeadToHeadSummary,
+  MatchSummary,
+} from "@/types/api";
 
 interface PrematchHeadToHeadSectionProps {
   headToHead: HeadToHeadSummary;
@@ -12,6 +17,7 @@ interface PrematchHeadToHeadSectionProps {
   isHockey: boolean;
   seasonId: number;
   leagueId: number;
+  analysisPeriod?: FootballMatchPeriod;
 }
 
 function H2HStat({ label, value }: { label: string; value: string | number }) {
@@ -29,12 +35,14 @@ export function PrematchHeadToHeadSection({
   isHockey,
   seasonId,
   leagueId,
+  analysisPeriod = "full",
 }: PrematchHeadToHeadSectionProps) {
   const stats = summarizeDisplayedHeadToHead(
     headToHead.team_id,
     meetings,
     isHockey,
   );
+  const emptyCopy = matchPrematchH2hEmptyCopy(analysisPeriod);
   const overLabel = `Over ${h2hOverLine(isHockey).toFixed(1)}`;
   const statsGridClass = isHockey
     ? "mb-4 grid gap-3 rounded-xl border border-border bg-surface p-4 sm:grid-cols-2 lg:grid-cols-4"
@@ -79,8 +87,8 @@ export function PrematchHeadToHeadSection({
       ) : (
         <StatusMessage
           variant="empty"
-          title="Brak spotkań H2H"
-          message="Brak bezpośrednich spotkań między drużynami w bazie danych."
+          title={emptyCopy.title}
+          message={emptyCopy.message}
         />
       )}
     </>

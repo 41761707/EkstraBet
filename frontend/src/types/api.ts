@@ -607,6 +607,7 @@ export interface TeamProfile {
   away_stats: TeamSplitStats;
   season_matches: TeamSeasonMatchPoint[];
   head_to_head: HeadToHeadSummary | null;
+  analysis_period?: FootballMatchPeriod;
 }
 
 /** Counting stats for one player in one sample of games. */
@@ -777,6 +778,19 @@ export interface MatchBasicStats {
   away_yellow_cards: number | null;
   home_red_cards: number | null;
   away_red_cards: number | null;
+}
+
+export type FootballMatchPeriod =
+  | "full"
+  | "first_half"
+  | "second_half"
+  | "extra_time";
+
+export interface FootballMatchStatsByPeriod {
+  full: MatchBasicStats | null;
+  first_half: MatchBasicStats | null;
+  second_half: MatchBasicStats | null;
+  extra_time: MatchBasicStats | null;
 }
 
 export interface MatchPlayerStat {
@@ -1053,6 +1067,8 @@ export interface MatchDetails {
   prediction_analysis: PredictionPreviewResponse | null;
   odds: OddsItem[];
   stats: MatchBasicStats | null;
+  stats_by_period: FootballMatchStatsByPeriod | null;
+  analysis_period?: FootballMatchPeriod;
   hockey_stats: HockeyMatchStats | null;
   has_player_stats: boolean;
   head_to_head: HeadToHeadSummary;

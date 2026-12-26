@@ -7,6 +7,7 @@ import {
 } from "@/components/matches/matchCardLayout";
 import {
   buildFootballMatchCard,
+  footballMatchCardHistories,
   formatMatchCardDate,
   type FootballMatchCardInput,
 } from "@/components/matches/matchCardModel";
@@ -131,6 +132,52 @@ function cardInput(
     ...partial,
   };
 }
+
+describe("footballMatchCardHistories", () => {
+  const analysisHome = [historyPoint(1, { home_goals: 1, away_goals: 0 })];
+  const analysisAway = [historyPoint(2, { home_goals: 2, away_goals: 1 })];
+  const fullHome = [historyPoint(1, { home_goals: 2, away_goals: 2 })];
+  const fullAway = [historyPoint(2, { home_goals: 2, away_goals: 2 })];
+
+  it("keeps analysis histories for the full match", () => {
+    expect(
+      footballMatchCardHistories(
+        "full",
+        analysisHome,
+        analysisAway,
+        fullHome,
+        fullAway,
+      ),
+    ).toEqual({
+      homeHistory: analysisHome,
+      awayHistory: analysisAway,
+    });
+  });
+
+  it("uses full-match histories when the analysis period is a half or extra time", () => {
+    expect(
+      footballMatchCardHistories(
+        "first_half",
+        analysisHome,
+        analysisAway,
+        fullHome,
+        fullAway,
+      ),
+    ).toEqual({
+      homeHistory: fullHome,
+      awayHistory: fullAway,
+    });
+    expect(
+      footballMatchCardHistories(
+        "extra_time",
+        [],
+        [],
+        fullHome,
+        fullAway,
+      ).homeHistory,
+    ).toEqual(fullHome);
+  });
+});
 
 describe("buildFootballMatchCard", () => {
   it("skips hockey and basketball", () => {

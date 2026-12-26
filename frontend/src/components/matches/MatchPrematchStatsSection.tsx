@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 
 import { ExpandableSection } from "@/components/ExpandableSection";
+import { FootballMatchAnalysisPeriodSelector } from "@/components/matches/FootballMatchAnalysisPeriodSelector";
 import { HockeyTeamPrematchPanel } from "@/components/matches/HockeyTeamPrematchPanel";
 import { MatchTeamPrematchPanel } from "@/components/matches/MatchTeamPrematchPanel";
 import {
@@ -10,10 +11,15 @@ import {
   MATCH_OU_LINE_DEFAULT,
   resolveMatchLookbackBounds,
 } from "@/components/matches/matchChartConfig";
+import {
+  matchPrematchH2hSectionTitle,
+  showsFootballPrematchPeriodSelector,
+} from "@/components/matches/matchPrematchPeriod";
 import { PrematchAnalysisControls } from "@/components/matches/PrematchAnalysisControls";
 import { PrematchHeadToHeadSection } from "@/components/matches/PrematchHeadToHeadSection";
 import {
   HOCKEY_SPORT_ID,
+  type FootballMatchPeriod,
   type HeadToHeadSummary,
   type HockeyScheduleContext,
   type HockeyScheduleSide,
@@ -25,6 +31,7 @@ import {
 } from "@/components/teams/sportTeamChartConfig";
 
 interface MatchPrematchStatsSectionProps {
+  matchId: number;
   sportId: number | null;
   homeTeamName: string;
   awayTeamName: string;
@@ -34,6 +41,8 @@ interface MatchPrematchStatsSectionProps {
   homeTeamHistory: TeamSeasonMatchPoint[];
   awayTeamHistory: TeamSeasonMatchPoint[];
   hockeyScheduleContext?: HockeyScheduleContext | null;
+  modelIdsParam?: string;
+  analysisPeriod?: FootballMatchPeriod;
 }
 
 function emptyHeadToHead(): HeadToHeadSummary {
@@ -60,6 +69,7 @@ function PrematchTeamColumn({
   lookback,
   ouLine,
   schedule,
+  analysisPeriod,
 }: {
   teamName: string;
   history: TeamSeasonMatchPoint[];
@@ -67,6 +77,7 @@ function PrematchTeamColumn({
   lookback: number;
   ouLine: number;
   schedule: HockeyScheduleSide | null;
+  analysisPeriod: FootballMatchPeriod;
 }) {
   return (
     <ExpandableSection title={teamName} defaultOpen>
@@ -84,6 +95,7 @@ function PrematchTeamColumn({
           history={history}
           lookback={lookback}
           ouLine={ouLine}
+          analysisPeriod={analysisPeriod}
         />
       )}
     </ExpandableSection>
@@ -91,6 +103,7 @@ function PrematchTeamColumn({
 }
 
 export function MatchPrematchStatsSection({
+  matchId,
   sportId,
   homeTeamName,
   awayTeamName,
@@ -100,6 +113,8 @@ export function MatchPrematchStatsSection({
   homeTeamHistory = [],
   awayTeamHistory = [],
   hockeyScheduleContext = null,
+  modelIdsParam,
+  analysisPeriod = "full",
 }: MatchPrematchStatsSectionProps) {
   const isHockey = sportId === HOCKEY_SPORT_ID;
   const safeHeadToHead = headToHead ?? emptyHeadToHead();
@@ -126,6 +141,13 @@ export function MatchPrematchStatsSection({
 
   return (
     <div className="min-w-0 space-y-4">
+      {showsFootballPrematchPeriodSelector(sportId) ? (
+        <FootballMatchAnalysisPeriodSelector
+          matchId={matchId}
+          selectedPeriod={analysisPeriod}
+          modelIdsParam={modelIdsParam}
+        />
+      ) : null}
       <ExpandableSection title="Konfiguracja analizy" defaultOpen>
         <PrematchAnalysisControls
           h2hLimit={h2hLimit}
@@ -142,7 +164,7 @@ export function MatchPrematchStatsSection({
       </ExpandableSection>
       {h2hLimit > 0 ? (
         <ExpandableSection
-          title={`Bezpośrednie spotkania (H2H) — ${meetingCount}`}
+          title={matchPrematchH2hSectionTitle(meetingCount, analysisPeriod)}
           defaultOpen
         >
           <PrematchHeadToHeadSection
@@ -151,6 +173,7 @@ export function MatchPrematchStatsSection({
             isHockey={isHockey}
             seasonId={seasonId}
             leagueId={leagueId}
+            analysisPeriod={analysisPeriod}
           />
         </ExpandableSection>
       ) : null}
@@ -161,6 +184,7 @@ export function MatchPrematchStatsSection({
         lookback={effectiveLookback}
         ouLine={ouLine}
         schedule={hockeyScheduleContext?.home ?? null}
+        analysisPeriod={analysisPeriod}
       />
       <PrematchTeamColumn
         teamName={awayTeamName}
@@ -169,6 +193,7 @@ export function MatchPrematchStatsSection({
         lookback={effectiveLookback}
         ouLine={ouLine}
         schedule={hockeyScheduleContext?.away ?? null}
+        analysisPeriod={analysisPeriod}
       />
     </div>
   );

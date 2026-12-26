@@ -12,6 +12,11 @@ from api.schemas.prediction import PredictionPreviewResponse
 FormResult = Literal["W", "D", "L", "WPD", "PPD"]
 HockeyLineupStatus = Literal["confirmed", "probable"]
 HockeyPredictionStage = Literal["initial", "final"]
+FootballMatchPeriodValue = Literal[
+    "full",
+    "first_half",
+    "second_half",
+    "extra_time"]
 
 
 class TeamInMatch(BaseModel):
@@ -177,6 +182,23 @@ class MatchBasicStats(BaseModel):
         description="Away yellow cards")
     home_red_cards: int | None = Field(None, description="Home red cards")
     away_red_cards: int | None = Field(None, description="Away red cards")
+
+
+class FootballMatchStatsByPeriod(BaseModel):
+    """Football match statistics split by full match and periods."""
+
+    full: MatchBasicStats | None = Field(
+        None,
+        description="Full-match statistics from the matches row")
+    first_half: MatchBasicStats | None = Field(
+        None,
+        description="First-half statistics when a period row exists")
+    second_half: MatchBasicStats | None = Field(
+        None,
+        description="Second-half statistics when a period row exists")
+    extra_time: MatchBasicStats | None = Field(
+        None,
+        description="Extra-time statistics when a period row exists")
 
 
 class HockeyMatchStats(BaseModel):
@@ -770,6 +792,14 @@ class MatchDetails(BaseModel):
     stats: MatchBasicStats | None = Field(
         None,
         description="Football match statistics when available")
+    stats_by_period: FootballMatchStatsByPeriod | None = Field(
+        None,
+        description=(
+            "Football statistics by period. Null for other sports"))
+    analysis_period: FootballMatchPeriodValue = Field(
+        "full",
+        description=(
+            "Period used to build home and away prematch histories"))
     hockey_stats: HockeyMatchStats | None = Field(
         None,
         description="Hockey match statistics when available")

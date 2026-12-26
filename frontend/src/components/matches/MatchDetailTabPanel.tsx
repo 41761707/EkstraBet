@@ -13,8 +13,8 @@ import { MatchPrematchStatsSection } from "@/components/matches/MatchPrematchSta
 import { MatchOddsGroupedTables } from "@/components/MatchOddsGroupedTables";
 import { buildUstaloneMarketPredictions } from "@/components/matchOddsTableModel";
 import { MatchPredictionsTable } from "@/components/MatchPredictionsTable";
-import { MatchStatsPanel } from "@/components/MatchStatsPanel";
 import { PlayedBetterAssessmentPanel } from "@/components/matches/PlayedBetterAssessmentPanel";
+import { PlayedMatchStatsSection } from "@/components/matches/PlayedMatchStatsSection";
 import { ExpandableSection } from "@/components/ExpandableSection";
 import { StatusMessage } from "@/components/StatusMessage";
 import { usePreferences } from "@/components/preferences/PreferencesProvider";
@@ -23,6 +23,7 @@ import { teamChartLabel } from "@/components/predictions/predictionChartModel";
 import {
   FOOTBALL_SPORT_ID,
   HOCKEY_SPORT_ID,
+  type FootballMatchPeriod,
   type MatchDetails,
 } from "@/types/api";
 
@@ -40,11 +41,25 @@ interface MatchDetailTabPanelProps {
   match: MatchDetails;
   tab: MatchTab;
   card: FootballMatchCard | null;
+  modelIdsParam?: string;
+  analysisPeriod?: FootballMatchPeriod;
 }
 
-export function MatchDetailTabPanel({ match, tab, card }: MatchDetailTabPanelProps) {
+export function MatchDetailTabPanel({
+  match,
+  tab,
+  card,
+  modelIdsParam,
+  analysisPeriod = "full",
+}: MatchDetailTabPanelProps) {
   if (tab === "prematch") {
-    return <PrematchTab match={match} />;
+    return (
+      <PrematchTab
+        match={match}
+        modelIdsParam={modelIdsParam}
+        analysisPeriod={analysisPeriod}
+      />
+    );
   }
   if (tab === "predictions") {
     return <PredictionsTab match={match} />;
@@ -70,9 +85,18 @@ export function MatchDetailTabPanel({ match, tab, card }: MatchDetailTabPanelPro
   return null;
 }
 
-function PrematchTab({ match }: { match: MatchDetails }) {
+function PrematchTab({
+  match,
+  modelIdsParam,
+  analysisPeriod,
+}: {
+  match: MatchDetails;
+  modelIdsParam?: string;
+  analysisPeriod: FootballMatchPeriod;
+}) {
   return (
     <MatchPrematchStatsSection
+      matchId={match.id}
       sportId={match.sport_id}
       homeTeamName={match.home_team.name}
       awayTeamName={match.away_team.name}
@@ -82,6 +106,8 @@ function PrematchTab({ match }: { match: MatchDetails }) {
       homeTeamHistory={match.home_team_history}
       awayTeamHistory={match.away_team_history}
       hockeyScheduleContext={match.hockey_schedule_context}
+      modelIdsParam={modelIdsParam}
+      analysisPeriod={analysisPeriod}
     />
   );
 }
@@ -198,8 +224,9 @@ function PlayedStatsTab({ match }: { match: MatchDetails }) {
   }
   return (
     <div className="space-y-6">
-      <MatchStatsPanel
+      <PlayedMatchStatsSection
         stats={match.stats}
+        statsByPeriod={match.stats_by_period}
         homeTeamName={match.home_team.name}
         awayTeamName={match.away_team.name}
       />

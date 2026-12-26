@@ -87,6 +87,7 @@ describe("runPlannedTools allowlist and limits", () => {
       prediction_analysis: null,
       odds: [],
       stats: null,
+      stats_by_period: null,
       hockey_stats: null,
       has_player_stats: false,
       head_to_head: {
@@ -196,6 +197,7 @@ describe("runPlannedTools allowlist and limits", () => {
         },
       ],
       stats: null,
+      stats_by_period: null,
       hockey_stats: null,
       has_player_stats: false,
       head_to_head: {
@@ -304,6 +306,7 @@ describe("runPlannedTools allowlist and limits", () => {
       prediction_analysis: null,
       odds,
       stats: null,
+      stats_by_period: null,
       hockey_stats: null,
       has_player_stats: false,
       head_to_head: {

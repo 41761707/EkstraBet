@@ -10,12 +10,15 @@ import type { FootballMatchCard } from "@/components/matches/matchCardModel";
 import {
   BASKETBALL_SPORT_ID,
   HOCKEY_SPORT_ID,
+  type FootballMatchPeriod,
   type MatchDetails,
 } from "@/types/api";
 
 interface MatchDetailTabsProps {
   match: MatchDetails;
   card: FootballMatchCard | null;
+  modelIdsParam?: string;
+  analysisPeriod?: FootballMatchPeriod;
 }
 
 interface MatchTabButton {
@@ -102,7 +105,12 @@ function MatchDetailTabBar({
   );
 }
 
-export function MatchDetailTabs({ match, card }: MatchDetailTabsProps) {
+export function MatchDetailTabs({
+  match,
+  card,
+  modelIdsParam,
+  analysisPeriod = "full",
+}: MatchDetailTabsProps) {
   const [activeTab, setActiveTab] = useState<MatchTab>("prematch");
   const visibleTabs = visibleMatchTabs(match, card);
   const resolvedTab = visibleTabs.some((tab) => tab.id === activeTab)
@@ -116,7 +124,13 @@ export function MatchDetailTabs({ match, card }: MatchDetailTabsProps) {
         activeTab={resolvedTab}
         onChange={setActiveTab}
       />
-      <MatchDetailTabPanel match={match} tab={resolvedTab} card={card} />
+      <MatchDetailTabPanel
+        match={match}
+        tab={resolvedTab}
+        card={card}
+        modelIdsParam={modelIdsParam}
+        analysisPeriod={analysisPeriod}
+      />
     </div>
   );
 }

@@ -5,6 +5,7 @@ from __future__ import annotations
 from pydantic import BaseModel, Field
 
 from api.schemas.match import (
+    FootballMatchPeriodValue,
     FormResult,
     HeadToHeadSummary,
     MatchSummary,
@@ -69,3 +70,7 @@ class TeamProfileResponse(BaseModel):
     head_to_head: HeadToHeadSummary | None = Field(
         None,
         description="H2H summary when opponent_id is provided")
+    analysis_period: FootballMatchPeriodValue = Field(
+        "full",
+        description=(
+            "Period used for season matches, form and split stats"))

@@ -1,6 +1,6 @@
 # OFICJALNA DOKUMENTACJA BAZODANOWA
 
-###### Ostatnia data modyfikacji: 17.12.2026
+###### Ostatnia data modyfikacji: 26.12.2026
 
 ## Opis struktury bazy
 
@@ -29,6 +29,7 @@ Diagram relacji: [`db_erd.mermaid`](db_erd.mermaid).
 - [EVENT_MODEL_FAMILIES](#event_model_families) (Powiązania modeli z rodzinami zdarzeń)
 - [EVENTS](#events) (Typy zakładów)
 - [FINAL_PREDICTIONS](#final_predictions) (Wskaźniki predykcji ostatecznych)
+- [FOOTBALL_MATCH_HALF_STATS](#football_match_half_stats) (Statystyki piłkarskie według części meczu)
 - [FOOTBALL_PLAYER_STATS](#football_player_stats) (Boxscore meczowy w piłce nożnej)
 - [FOOTBALL_POINT_ADJUSTMENTS](#football_point_adjustments) (Korekty punktowe drużyn w lidze i sezonie)
 - [FOOTBALL_SPECIAL_ROUND_ADD](#football_special_round_add) (rundy specjalne w piłce - dodatkowe informacje (głównie chodzi o puchary))
@@ -689,6 +690,53 @@ Aktualne dane do tabeli zostały dodane **ręcznie** w ramach jednorazowego wgra
 **Sposób generowania danych do tabeli:**
 
 Dane wyliczane przez pipeline predykcji; `OUTCOME` uzupełniane po zakończeniu meczu.
+
+---
+
+### FOOTBALL_MATCH_HALF_STATS
+
+(Statystyki piłkarskie według części meczu)
+
+
+| POLE            | DOMENA  | ZAKRES | UWAGI                                                                | WARTOŚC DOMYŚLNA         |
+| --------------- | ------- | ------ | -------------------------------------------------------------------- | ------------------------ |
+| **ID**          | INT     | INT    | ID rekordu statystyk części meczu                                    | AUTOMATYCZNIE GENEROWANY |
+| *MATCH_ID*      | INT     | INT    | Klucz obcy, powiązanie z tabelą *matches*                            | NOT NULL                 |
+| PERIOD          | TINYINT | {1,2,3}| Część meczu: 1 - pierwsza połowa, 2 - druga połowa, 3 - dogrywka     | NOT NULL                 |
+| HOME_TEAM_GOALS | INT     | INT    | Liczba bramek zdobyta przez gospodarza w tej części meczu             | NULL                     |
+| AWAY_TEAM_GOALS | INT     | INT    | Liczba bramek zdobyta przez gościa w tej części meczu                | NULL                     |
+| HOME_TEAM_XG    | FLOAT   | >=0.00 | Współczynnik expected goals (xG) gospodarza w tej części meczu       | NULL                     |
+| AWAY_TEAM_XG    | FLOAT   | >=0.00 | Współczynnik expected goals (xG) gościa w tej części meczu           | NULL                     |
+| HOME_TEAM_BP    | INT     | INT    | Posiadanie piłki gospodarza w tej części meczu                       | NULL                     |
+| AWAY_TEAM_BP    | INT     | INT    | Posiadanie piłki gościa w tej części meczu                           | NULL                     |
+| HOME_TEAM_SC    | INT     | INT    | Liczba strzałów (wszystkich) gospodarza w tej części meczu           | NULL                     |
+| AWAY_TEAM_SC    | INT     | INT    | Liczba strzałów (wszystkich) gościa w tej części meczu               | NULL                     |
+| HOME_TEAM_SOG   | INT     | INT    | Liczba strzałów na bramkę gospodarza w tej części meczu              | NULL                     |
+| AWAY_TEAM_SOG   | INT     | INT    | Liczba strzałów na bramkę gościa w tej części meczu                  | NULL                     |
+| HOME_TEAM_FK    | INT     | INT    | Liczba rzutów wolnych wykonanych przez gospodarza w tej części meczu | NULL                     |
+| AWAY_TEAM_FK    | INT     | INT    | Liczba rzutów wolnych wykonanych przez gościa w tej części meczu     | NULL                     |
+| HOME_TEAM_CK    | INT     | INT    | Liczba rzutów rożnych wykonanych przez gospodarza w tej części meczu | NULL                     |
+| AWAY_TEAM_CK    | INT     | INT    | Liczba rzutów rożnych wykonanych przez gościa w tej części meczu     | NULL                     |
+| HOME_TEAM_OFF   | INT     | INT    | Liczba spalonych popełnionych przez gospodarza w tej części meczu    | NULL                     |
+| AWAY_TEAM_OFF   | INT     | INT    | Liczba spalonych popełnionych przez gościa w tej części meczu        | NULL                     |
+| HOME_TEAM_FOULS | INT     | INT    | Liczba fauli popełnionych przez gospodarza w tej części meczu        | NULL                     |
+| AWAY_TEAM_FOULS | INT     | INT    | Liczba fauli popełnionych przez gościa w tej części meczu            | NULL                     |
+| HOME_TEAM_YC    | INT     | INT    | Liczba żółtych kartek gospodarza w tej części meczu                  | NULL                     |
+| AWAY_TEAM_YC    | INT     | INT    | Liczba żółtych kartek gościa w tej części meczu                      | NULL                     |
+| HOME_TEAM_RC    | INT     | INT    | Liczba czerwonych kartek gospodarza w tej części meczu               | NULL                     |
+| AWAY_TEAM_RC    | INT     | INT    | Liczba czerwonych kartek gościa w tej części meczu                   | NULL                     |
+
+
+**Ograniczenia/Indeksy:**
+
+- Klucz główny: `ID`
+- Klucz obcy: `MATCH_ID` → `matches(ID)`
+- **Unikalny indeks:** `(MATCH_ID, PERIOD)` - jeden wiersz na mecz i część meczu
+- **Indeks:** `(PERIOD, MATCH_ID)` - odczyt meczów danej części meczu
+
+**Sposób generowania danych do tabeli:**
+
+Dane pobierane z internetu (**scrapper.py** oraz **update_scraper.py**).
 
 ---
 

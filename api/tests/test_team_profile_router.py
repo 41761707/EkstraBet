@@ -11,6 +11,7 @@ os.environ.setdefault("SECRET_KEY", "test-secret-key-for-unit-tests-only")
 os.environ.setdefault("AUTH_ENABLED", "false")
 
 from api.main import create_app
+from backend.sports.football.match_period import FootballMatchPeriod
 
 
 class TestTeamProfileRouter(unittest.TestCase):
@@ -253,6 +254,72 @@ class TestTeamProfileRouter(unittest.TestCase):
         self.assertEqual(match_point["team_fouls"], 11)
         self.assertEqual(match_point["opponent_fouls"], 14)
         self.assertEqual(match_point["total_fouls"], 25)
+
+    def test_team_profile_rejects_invalid_match_period(self) -> None:
+        response = self.client.get(
+            "/teams/10/profile?match_period=half_time")
+        self.assertEqual(response.status_code, 422)
+
+    @patch("api.routers.teams.team_service.get_team_profile")
+    def test_team_profile_passes_match_period(
+            self,
+            mock_get_profile: unittest.mock.MagicMock) -> None:
+        mock_get_profile.return_value = {
+            "team": {
+                "id": 10,
+                "name": "Legia",
+                "shortcut": "LEG",
+                "country_id": 1,
+                "country_name": "Polska",
+                "country_emoji": "🇵🇱",
+                "sport_id": 1,
+                "sport_name": "Football",
+            },
+            "season_id": 12,
+            "league_id": 1,
+            "form": [],
+            "recent_matches": [],
+            "overall_stats": {
+                "played": 0,
+                "wins": 0,
+                "draws": 0,
+                "losses": 0,
+                "goals_for": 0,
+                "goals_conceded": 0,
+                "goal_difference": 0,
+                "points": 0,
+            },
+            "home_stats": {
+                "played": 0,
+                "wins": 0,
+                "draws": 0,
+                "losses": 0,
+                "goals_for": 0,
+                "goals_conceded": 0,
+                "goal_difference": 0,
+                "points": 0,
+            },
+            "away_stats": {
+                "played": 0,
+                "wins": 0,
+                "draws": 0,
+                "losses": 0,
+                "goals_for": 0,
+                "goals_conceded": 0,
+                "goal_difference": 0,
+                "points": 0,
+            },
+            "season_matches": [],
+            "head_to_head": None,
+            "analysis_period": "first_half",
+        }
+        response = self.client.get(
+            "/teams/10/profile?match_period=first_half")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["analysis_period"], "first_half")
+        self.assertEqual(
+            mock_get_profile.call_args.kwargs["match_period"],
+            FootballMatchPeriod.FIRST_HALF)
 
 
 if __name__ == "__main__":

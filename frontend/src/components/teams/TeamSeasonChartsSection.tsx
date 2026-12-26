@@ -25,10 +25,18 @@ import {
   TEAM_OU_LINE_MIN,
   TEAM_OU_LINE_STEP,
 } from "@/components/teams/teamChartConfig";
+import {
+  teamSeasonChartsEmptyCopy,
+  teamSeasonChartsPeriodCaption,
+} from "@/components/teams/teamSeasonChartsPeriod";
 import { formatMatchDateShort } from "@/lib/format";
 import type { TeamNameDisplayPreference } from "@/lib/preferences";
 import { formatTeamName } from "@/lib/teamNameDisplay";
-import type { MatchSummary, TeamSeasonMatchPoint } from "@/types/api";
+import type {
+  FootballMatchPeriod,
+  MatchSummary,
+  TeamSeasonMatchPoint,
+} from "@/types/api";
 
 interface TeamSeasonChartsSectionProps {
   teamId: number;
@@ -37,6 +45,7 @@ interface TeamSeasonChartsSectionProps {
   leagueId?: number;
   seasonMatches: TeamSeasonMatchPoint[];
   recentMatches: MatchSummary[];
+  analysisPeriod?: FootballMatchPeriod;
 }
 
 function buildChartLabel(
@@ -61,6 +70,44 @@ function resolveEffectiveLookback(
   return Math.min(Math.max(lookback, bounds.min || 1), bounds.max);
 }
 
+interface TeamRecentMatchesSectionProps {
+  teamId: number;
+  seasonId: number;
+  leagueId?: number;
+  matches: MatchSummary[];
+}
+
+function TeamRecentMatchesSection({
+  teamId,
+  seasonId,
+  leagueId,
+  matches,
+}: TeamRecentMatchesSectionProps) {
+  return (
+    <ExpandableSection title={`Ostatnie mecze (${matches.length})`}>
+      {matches.length === 0 ? (
+        <StatusMessage
+          variant="empty"
+          title="Brak ostatnich meczów"
+          message="Nie znaleziono rozegranych meczów dla wybranego zakresu."
+        />
+      ) : (
+        <div className="grid gap-3">
+          {matches.map((match) => (
+            <MatchCard
+              key={match.id}
+              match={match}
+              highlightTeamId={teamId}
+              seasonId={seasonId}
+              leagueId={leagueId}
+            />
+          ))}
+        </div>
+      )}
+    </ExpandableSection>
+  );
+}
+
 export function TeamSeasonChartsSection({
   teamId,
   teamName,
@@ -68,6 +115,7 @@ export function TeamSeasonChartsSection({
   leagueId,
   seasonMatches,
   recentMatches,
+  analysisPeriod = "full",
 }: TeamSeasonChartsSectionProps) {
   const { preferences } = usePreferences();
   const teamNameDisplay = preferences.teamNameDisplay;
@@ -101,28 +149,46 @@ export function TeamSeasonChartsSection({
       .reverse();
   }, [effectiveLookback, seasonMatches]);
 
-  const displayedRecentMatches = useMemo(
-    () => recentMatches.slice(0, effectiveLookback),
-    [effectiveLookback, recentMatches],
-  );
+  const displayedRecentMatches = useMemo(() => {
+    // Karty ostatnich meczów zostają pełnomeczowe; lookback okresu nie może ich ucinać.
+    if (analysisPeriod !== "full") {
+      return recentMatches;
+    }
+    return recentMatches.slice(0, effectiveLookback);
+  }, [analysisPeriod, effectiveLookback, recentMatches]);
 
   const form = useMemo(
     () => chartMatches.map((match) => match.result),
     [chartMatches],
   );
 
+  const periodCaption = teamSeasonChartsPeriodCaption(analysisPeriod);
+
   if (seasonMatches.length === 0) {
+    const emptyCopy = teamSeasonChartsEmptyCopy(analysisPeriod);
     return (
-      <StatusMessage
-        variant="empty"
-        title="Brak meczów do wykresów"
-        message="Nie znaleziono rozegranych meczów w wybranym sezonie."
-      />
+      <div className="space-y-4">
+        <p className="text-sm text-muted">{periodCaption}</p>
+        <StatusMessage
+          variant="empty"
+          title={emptyCopy.title}
+          message={emptyCopy.message}
+        />
+        {recentMatches.length > 0 ? (
+          <TeamRecentMatchesSection
+            teamId={teamId}
+            seasonId={seasonId}
+            leagueId={leagueId}
+            matches={recentMatches}
+          />
+        ) : null}
+      </div>
     );
   }
 
   return (
     <div className="space-y-4">
+      <p className="text-sm text-muted">{periodCaption}</p>
       <ExpandableSection title="Konfiguracja analizy" defaultOpen>
         <div className="space-y-4">
           <div className="grid gap-4 md:grid-cols-2">
@@ -282,29 +348,12 @@ export function TeamSeasonChartsSection({
         />
       </ExpandableSection>
 
-      <ExpandableSection
-        title={`Ostatnie mecze (${displayedRecentMatches.length})`}
-      >
-        {displayedRecentMatches.length === 0 ? (
-          <StatusMessage
-            variant="empty"
-            title="Brak ostatnich meczów"
-            message="Nie znaleziono rozegranych meczów dla wybranego zakresu."
-          />
-        ) : (
-          <div className="grid gap-3">
-            {displayedRecentMatches.map((match) => (
-              <MatchCard
-                key={match.id}
-                match={match}
-                highlightTeamId={teamId}
-                seasonId={seasonId}
-                leagueId={leagueId}
-              />
-            ))}
-          </div>
-        )}
-      </ExpandableSection>
+      <TeamRecentMatchesSection
+        teamId={teamId}
+        seasonId={seasonId}
+        leagueId={leagueId}
+        matches={displayedRecentMatches}
+      />
     </div>
   );
 }

@@ -5,6 +5,7 @@ from datetime import date
 import pandas as pd
 from backend.database import get_db_connection
 
+FOOTBALL_SPORT_ID = 1
 HOCKEY_SPORT_ID = 2
 BASKETBALL_SPORT_ID = 3
 REGULAR_SEASON_ROUND = 100

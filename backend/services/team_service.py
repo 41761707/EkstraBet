@@ -6,9 +6,12 @@ from datetime import date, datetime
 from typing import Any, Literal
 import pandas as pd
 from backend.repositories import league_repository, team_repository
-from backend.repositories.sport_league_repository import HOCKEY_SPORT_ID
+from backend.repositories.sport_league_repository import (
+    FOOTBALL_SPORT_ID,
+    HOCKEY_SPORT_ID)
 from backend.services.match_score import map_score_resolution
 from backend.services.round_label import resolve_round_label
+from backend.sports.football.match_period import FootballMatchPeriod
 from backend.sports.hockey.first_period_goals import fetch_first_period_goals
 from backend.sports.hockey.season_match_point import (
     map_hockey_season_match_point,
@@ -150,6 +153,40 @@ def _map_match_summary_row(
         "is_played": result != "0",
         "score_resolution": map_score_resolution(row)
     }
+
+
+def resolve_analysis_match_period(
+        sport_id: object,
+        match_period: FootballMatchPeriod) -> FootballMatchPeriod:
+    """Keep half-period analysis on football; other sports stay full."""
+    if match_period == FootballMatchPeriod.FULL:
+        return FootballMatchPeriod.FULL
+    sport_is_na = isinstance(sport_id, float) and pd.isna(sport_id)
+    if sport_id is None or sport_is_na:
+        return FootballMatchPeriod.FULL
+    if int(sport_id) != FOOTBALL_SPORT_ID:
+        return FootballMatchPeriod.FULL
+    return match_period
+
+
+def matches_with_period_results(
+        matches_frame: pd.DataFrame,
+        match_period: FootballMatchPeriod) -> pd.DataFrame:
+    """Rewrite result from period goals; drop rows without both scores."""
+    is_full_period = match_period == FootballMatchPeriod.FULL
+    keep_full_rows = is_full_period or matches_frame.empty
+    if keep_full_rows:
+        return matches_frame
+    scored = matches_frame.dropna(
+        subset=["home_team_goals", "away_team_goals"]).copy()
+    if scored.empty:
+        return scored
+    home_goals = scored["home_team_goals"].astype(int)
+    away_goals = scored["away_team_goals"].astype(int)
+    scored["result"] = "X"
+    scored.loc[home_goals > away_goals, "result"] = "1"
+    scored.loc[home_goals < away_goals, "result"] = "2"
+    return scored
 
 
 def _match_form_result(team_id: int, row: pd.Series) -> FormResult:
@@ -378,50 +415,41 @@ def _build_head_to_head_summary(
     }
 
 
-def get_team_profile(
-    team_id: int,
-    season_id: int | None = None,
-    league_id: int | None = None,
-    limit: int = 5,
-    opponent_id: int | None = None) -> dict[str, Any] | None:
-    """Return team profile data or None when the team does not exist."""
-    team_frame = team_repository.fetch_team_by_id(team_id)
-    if team_frame.empty:
-        return None
-
-    all_matches = team_repository.fetch_team_played_matches(
+def _fetch_profile_match_frames(
+        team_id: int,
+        season_id: int | None,
+        league_id: int | None,
+        analysis_period: FootballMatchPeriod) -> tuple[
+            pd.DataFrame,
+            pd.DataFrame]:
+    """Load full-match cards and the period slice used by analyses."""
+    full_matches = team_repository.fetch_team_played_matches(
         team_id=team_id,
         season_id=season_id,
         league_id=league_id)
+    if analysis_period == FootballMatchPeriod.FULL:
+        return full_matches, full_matches
+    period_matches = team_repository.fetch_team_played_matches(
+        team_id=team_id,
+        season_id=season_id,
+        league_id=league_id,
+        match_period=analysis_period)
+    return full_matches, matches_with_period_results(
+        period_matches,
+        analysis_period)
 
-    overall, home_stats, away_stats = _build_split_stats(
-        team_id,
-        all_matches)
 
-    # forma i lista meczów dla całego sezonu; frontend filtruje po suwaku lookback
-    form: list[FormResult] = []
-    if not all_matches.empty:
-        for _, row in all_matches.iloc[::-1].iterrows():
-            form.append(_match_form_result(team_id, row))
-
-    special_rounds = league_repository.fetch_special_round_names()
-
-    recent_matches = [
-        _map_match_summary_row(row, special_rounds)
-        for _, row in all_matches.iterrows()
-    ]
+def _map_profile_season_matches(
+        team_id: int,
+        matches_frame: pd.DataFrame,
+        is_hockey_team: bool) -> list[dict[str, Any]]:
+    """Map analysis matches to chart points for football or hockey."""
     season_matches: list[dict[str, Any]] = []
-    team_sport_id = team_frame.iloc[0].get("sport_id")
-    is_hockey_team = (
-        team_sport_id is not None
-        and not (isinstance(team_sport_id, float) and pd.isna(team_sport_id))
-        and int(team_sport_id) == HOCKEY_SPORT_ID)
     first_period_map: dict[int, int] = {}
-    if is_hockey_team and not all_matches.empty:
-        match_ids = [int(row["id"]) for _, row in all_matches.iterrows()]
+    if is_hockey_team and not matches_frame.empty:
+        match_ids = [int(row["id"]) for _, row in matches_frame.iterrows()]
         first_period_map = fetch_first_period_goals(match_ids)
-
-    for _, row in all_matches.iterrows():
+    for _, row in matches_frame.iterrows():
         if is_hockey_team:
             season_matches.append(map_hockey_season_match_point(
                 team_id,
@@ -429,6 +457,57 @@ def get_team_profile(
                 first_period_goals=first_period_map.get(int(row["id"]))))
         else:
             season_matches.append(_map_season_match_point(team_id, row))
+    return season_matches
+
+
+def get_team_profile(
+    team_id: int,
+    season_id: int | None = None,
+    league_id: int | None = None,
+    limit: int = 5,
+    opponent_id: int | None = None,
+    match_period: FootballMatchPeriod = FootballMatchPeriod.FULL
+) -> dict[str, Any] | None:
+    """Return team profile data or None when the team does not exist."""
+    team_frame = team_repository.fetch_team_by_id(team_id)
+    if team_frame.empty:
+        return None
+
+    team_row = team_frame.iloc[0]
+    analysis_period = resolve_analysis_match_period(
+        team_row.get("sport_id"),
+        match_period)
+    full_matches, analysis_matches = _fetch_profile_match_frames(
+        team_id,
+        season_id,
+        league_id,
+        analysis_period)
+
+    overall, home_stats, away_stats = _build_split_stats(
+        team_id,
+        analysis_matches)
+
+    # forma z okresu analizy; karty recent_matches zostają pełnomeczowe
+    form: list[FormResult] = []
+    if not analysis_matches.empty:
+        for _, row in analysis_matches.iloc[::-1].iterrows():
+            form.append(_match_form_result(team_id, row))
+
+    special_rounds = league_repository.fetch_special_round_names()
+
+    recent_matches = [
+        _map_match_summary_row(row, special_rounds)
+        for _, row in full_matches.iterrows()
+    ]
+    team_sport_id = team_row.get("sport_id")
+    is_hockey_team = (
+        team_sport_id is not None
+        and not (isinstance(team_sport_id, float) and pd.isna(team_sport_id))
+        and int(team_sport_id) == HOCKEY_SPORT_ID)
+    season_matches = _map_profile_season_matches(
+        team_id,
+        analysis_matches,
+        is_hockey_team)
 
     head_to_head = None
     if opponent_id is not None and opponent_id != team_id:
@@ -436,7 +515,11 @@ def get_team_profile(
             h2h_frame = team_repository.fetch_head_to_head_matches(
                 team_id,
                 opponent_id,
-                limit=limit)
+                limit=limit,
+                match_period=analysis_period)
+            h2h_frame = matches_with_period_results(
+                h2h_frame,
+                analysis_period)
             head_to_head = _build_head_to_head_summary(
                 team_id,
                 opponent_id,
@@ -453,5 +536,6 @@ def get_team_profile(
         "home_stats": home_stats,
         "away_stats": away_stats,
         "season_matches": season_matches,
-        "head_to_head": head_to_head
+        "head_to_head": head_to_head,
+        "analysis_period": analysis_period.value
     }

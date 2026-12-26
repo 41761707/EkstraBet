@@ -9,6 +9,7 @@ from api.schemas.hockey_team_roster import HockeyTeamRosterResponse
 from api.schemas.player import TeamPlayerStatLeadersResponse
 from api.schemas.team_profile import TeamProfileResponse
 from backend.services import player_service, team_service
+from backend.sports.football.match_period import FootballMatchPeriod
 from backend.services.hockey_team_roster_service import (
     HockeyRosterUnavailableError)
 from backend.services.hockey_team_roster_service import (
@@ -216,7 +217,12 @@ async def get_team_profile(
     opponent_id: int | None = Query(
         None,
         ge=1,
-        description="Opponent team ID for head-to-head summary")
+        description="Opponent team ID for head-to-head summary"),
+    match_period: FootballMatchPeriod = Query(
+        FootballMatchPeriod.FULL,
+        description=(
+            "Football analysis period: full, first_half, "
+            "second_half or extra_time"))
 ) -> TeamProfileResponse:
     """Return team profile with form, split stats and recent matches."""
     try:
@@ -225,7 +231,8 @@ async def get_team_profile(
             season_id=season_id,
             league_id=league_id,
             limit=limit,
-            opponent_id=opponent_id)
+            opponent_id=opponent_id,
+            match_period=match_period)
         if profile is None:
             raise HTTPException(
                 status_code=404,
