@@ -111,6 +111,33 @@ _MATCH_DETAIL_STATS_COLUMNS = """
     m.away_team_rc
 """
 
+_FOOTBALL_HALF_STATS_COLUMNS = """
+    match_id,
+    period,
+    home_team_goals,
+    away_team_goals,
+    home_team_xg,
+    away_team_xg,
+    home_team_bp,
+    away_team_bp,
+    home_team_sc,
+    away_team_sc,
+    home_team_sog,
+    away_team_sog,
+    home_team_fk,
+    away_team_fk,
+    home_team_ck,
+    away_team_ck,
+    home_team_off,
+    away_team_off,
+    home_team_fouls,
+    away_team_fouls,
+    home_team_yc,
+    away_team_yc,
+    home_team_rc,
+    away_team_rc
+"""
+
 _MATCH_SCORE_RESOLUTION_COLUMNS = """
     fsr.OT AS fsr_ot,
     fsr.PEN AS fsr_pen,
@@ -290,6 +317,19 @@ def match_exists(match_id: int) -> bool:
     with get_db_connection() as conn:
         frame = pd.read_sql(query, conn, params=(match_id,))
     return not frame.empty
+
+
+def fetch_football_match_half_stats(match_id: int) -> pd.DataFrame:
+    """Return half-stat rows for one football match, ordered by period."""
+    query = f"""
+        SELECT
+            {_FOOTBALL_HALF_STATS_COLUMNS}
+        FROM football_match_half_stats
+        WHERE match_id = %s
+        ORDER BY period
+    """
+    with get_db_connection() as conn:
+        return pd.read_sql(query, conn, params=(match_id,))
 
 
 def fetch_match_by_id(match_id: int) -> pd.DataFrame:

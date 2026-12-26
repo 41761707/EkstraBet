@@ -42,6 +42,39 @@ class TestFetchDailyMatches(unittest.TestCase):
             (datetime(2026, 7, 26, 0, 0), datetime(2026, 7, 27, 0, 0)))
 
 
+class TestFetchFootballMatchHalfStats(unittest.TestCase):
+    """Verify the half-stat query stays parameterized and ordered."""
+
+    def _mock_connection(self, mock_get_conn: MagicMock) -> None:
+        mock_conn = MagicMock()
+        mock_cm = MagicMock()
+        mock_cm.__enter__.return_value = mock_conn
+        mock_cm.__exit__.return_value = False
+        mock_get_conn.return_value = mock_cm
+
+    @patch("backend.repositories.match_repository.pd.read_sql")
+    @patch("backend.repositories.match_repository.get_db_connection")
+    def test_reads_half_stats_ordered_by_period(
+            self,
+            mock_get_conn: MagicMock,
+            mock_read_sql: MagicMock) -> None:
+        self._mock_connection(mock_get_conn)
+        mock_read_sql.return_value = pd.DataFrame()
+
+        frame = match_repository.fetch_football_match_half_stats(128877)
+
+        self.assertTrue(frame.empty)
+        args = mock_read_sql.call_args
+        query = args.args[0]
+        self.assertIn("FROM football_match_half_stats", query)
+        self.assertIn("WHERE match_id = %s", query)
+        self.assertIn("ORDER BY period", query)
+        self.assertNotIn("128877", query)
+        self.assertEqual(args.kwargs["params"], (128877,))
+        self.assertIn("home_team_goals", query)
+        self.assertIn("away_team_rc", query)
+
+
 class TestFetchTeamMatchesBeforeDate(unittest.TestCase):
     """Verify season filter and optional limit for team history."""
 
