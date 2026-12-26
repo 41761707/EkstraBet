@@ -256,6 +256,34 @@ def football_match_history_select_columns(
 """
 
 
+def football_h2h_select_columns(
+        match_period: FootballMatchPeriod) -> str:
+    """Return H2H SELECT columns for the full match or one period."""
+    if match_period == FootballMatchPeriod.FULL:
+        return f"""
+            {_MATCH_BASE_COLUMNS},
+            {_MATCH_SCORE_RESOLUTION_COLUMNS},
+            {_HOCKEY_SCORE_RESOLUTION_COLUMNS}
+        """
+    # wynik połowy nie może dostać dopisku dogrywki z całego meczu
+    return f"""
+            {_MATCH_HISTORY_IDENTITY_COLUMNS},
+            fmhs.home_team_goals,
+            fmhs.away_team_goals
+    """
+
+
+def football_h2h_score_joins(
+        match_period: FootballMatchPeriod) -> str:
+    """Return score-resolution joins only for full-match H2H."""
+    if match_period != FootballMatchPeriod.FULL:
+        return ""
+    return f"""
+        {_MATCH_SCORE_RESOLUTION_JOIN}
+        {_HOCKEY_MATCHES_ADD_JOIN}
+    """
+
+
 def search_matches(
     *,
     team_a_id: int | None = None,
@@ -437,36 +465,44 @@ def fetch_head_to_head_for_match(
     home_team_id: int,
     away_team_id: int,
     exclude_match_id: int,
-    limit: int = MAX_MATCH_HISTORY) -> pd.DataFrame:
+    limit: int = MAX_MATCH_HISTORY,
+    match_period: FootballMatchPeriod = FootballMatchPeriod.FULL
+) -> pd.DataFrame:
     """Return played H2H matches excluding the current match."""
+    conditions = [
+        """(
+            (m.home_team = %s AND m.away_team = %s)
+            OR (m.home_team = %s AND m.away_team = %s)
+        )""",
+        "m.result != '0'",
+        "m.id != %s"]
+    params: list[object] = [
+        home_team_id,
+        away_team_id,
+        away_team_id,
+        home_team_id,
+        exclude_match_id]
+    period_condition, period_params = football_history_period_filter(
+        match_period)
+    if period_condition:
+        conditions.append(period_condition)
+        params.extend(period_params)
+    params.append(limit)
+    where_clause = " AND ".join(conditions)
     query = f"""
         SELECT
-            {_MATCH_SELECT_COLUMNS}
+            {football_h2h_select_columns(match_period)}
         FROM matches m
         JOIN teams t1 ON m.home_team = t1.id
         JOIN teams t2 ON m.away_team = t2.id
-        {_MATCH_SCORE_RESOLUTION_JOIN}
-        {_HOCKEY_MATCHES_ADD_JOIN}
-        WHERE (
-            (m.home_team = %s AND m.away_team = %s)
-            OR (m.home_team = %s AND m.away_team = %s)
-        )
-            AND m.result != '0'
-            AND m.id != %s
+        {football_history_period_join(match_period)}
+        {football_h2h_score_joins(match_period)}
+        WHERE {where_clause}
         ORDER BY m.game_date DESC
         LIMIT %s
     """
     with get_db_connection() as conn:
-        return pd.read_sql(
-            query,
-            conn,
-            params=(
-                home_team_id,
-                away_team_id,
-                away_team_id,
-                home_team_id,
-                exclude_match_id,
-                limit))
+        return pd.read_sql(query, conn, params=tuple(params))
 
 
 def fetch_team_matches_before_date(

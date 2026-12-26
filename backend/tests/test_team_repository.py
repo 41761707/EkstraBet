@@ -99,6 +99,42 @@ class TestFetchTeamPlayedMatches(unittest.TestCase):
         query = mock_read_sql.call_args.args[0]
         self.assertIn("m.home_team_goals", query)
         self.assertNotIn("football_match_half_stats", query)
+        self.assertEqual(
+            mock_read_sql.call_args.kwargs["params"],
+            (10, 20, 20, 10, 5))
+
+    @patch("backend.repositories.team_repository.pd.read_sql")
+    @patch("backend.repositories.team_repository.get_db_connection")
+    def test_head_to_head_period_joins_half_goals(
+        self,
+        mock_get_conn: MagicMock,
+        mock_read_sql: MagicMock) -> None:
+        self._mock_connection(mock_get_conn)
+        mock_read_sql.return_value = pd.DataFrame()
+        period_cases = (
+            (FootballMatchPeriod.FIRST_HALF, 1),
+            (FootballMatchPeriod.SECOND_HALF, 2),
+            (FootballMatchPeriod.EXTRA_TIME, 3))
+
+        for match_period, db_period in period_cases:
+            with self.subTest(match_period=match_period):
+                team_repository.fetch_head_to_head_matches(
+                    10,
+                    20,
+                    match_period=match_period)
+                args = mock_read_sql.call_args
+                query = args.args[0]
+                self.assertIn(
+                    "INNER JOIN football_match_half_stats fmhs",
+                    query)
+                self.assertIn("fmhs.period = %s", query)
+                self.assertIn("fmhs.home_team_goals", query)
+                self.assertIn("fmhs.away_team_goals", query)
+                self.assertNotIn("m.home_team_goals", query)
+                self.assertNotIn("fsr.OT AS fsr_ot", query)
+                self.assertEqual(
+                    args.kwargs["params"],
+                    (10, 20, 20, 10, db_period, 5))
 
 
 if __name__ == "__main__":

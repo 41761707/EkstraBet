@@ -515,7 +515,11 @@ def get_team_profile(
             h2h_frame = team_repository.fetch_head_to_head_matches(
                 team_id,
                 opponent_id,
-                limit=limit)
+                limit=limit,
+                match_period=analysis_period)
+            h2h_frame = matches_with_period_results(
+                h2h_frame,
+                analysis_period)
             head_to_head = _build_head_to_head_summary(
                 team_id,
                 opponent_id,

@@ -11,7 +11,10 @@ import {
   MATCH_OU_LINE_DEFAULT,
   resolveMatchLookbackBounds,
 } from "@/components/matches/matchChartConfig";
-import { showsFootballPrematchPeriodSelector } from "@/components/matches/matchPrematchPeriod";
+import {
+  matchPrematchH2hSectionTitle,
+  showsFootballPrematchPeriodSelector,
+} from "@/components/matches/matchPrematchPeriod";
 import { PrematchAnalysisControls } from "@/components/matches/PrematchAnalysisControls";
 import { PrematchHeadToHeadSection } from "@/components/matches/PrematchHeadToHeadSection";
 import {
@@ -161,7 +164,7 @@ export function MatchPrematchStatsSection({
       </ExpandableSection>
       {h2hLimit > 0 ? (
         <ExpandableSection
-          title={`Bezpośrednie spotkania (H2H) — ${meetingCount}`}
+          title={matchPrematchH2hSectionTitle(meetingCount, analysisPeriod)}
           defaultOpen
         >
           <PrematchHeadToHeadSection
@@ -170,6 +173,7 @@ export function MatchPrematchStatsSection({
             isHockey={isHockey}
             seasonId={seasonId}
             leagueId={leagueId}
+            analysisPeriod={analysisPeriod}
           />
         </ExpandableSection>
       ) : null}

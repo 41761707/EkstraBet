@@ -47,6 +47,53 @@ export function withMatchPrematchPeriodTitles(
   };
 }
 
+/** H2H section title; period suffix only outside the full match. */
+export function matchPrematchH2hSectionTitle(
+  meetingCount: number,
+  period: FootballMatchPeriod,
+): string {
+  if (period === "full") {
+    return `Bezpośrednie spotkania (H2H) — ${meetingCount}`;
+  }
+  return (
+    `Bezpośrednie spotkania (H2H) — ${footballMatchPeriodLabel(period)}` +
+    ` — ${meetingCount}`
+  );
+}
+
+/** Empty-state copy when H2H has no meetings for the selected period. */
+export function matchPrematchH2hEmptyCopy(
+  period: FootballMatchPeriod,
+): MatchPrematchEmptyCopy {
+  if (period === "extra_time") {
+    return {
+      title: "Brak spotkań H2H z dogrywką",
+      message:
+        "Brak bezpośrednich spotkań z zapisaną dogrywką między tymi drużynami.",
+    };
+  }
+  if (period === "first_half") {
+    return {
+      title: "Brak statystyk 1. połowy w H2H",
+      message:
+        "Brak bezpośrednich spotkań ze statystykami 1. połowy " +
+        "między tymi drużynami.",
+    };
+  }
+  if (period === "second_half") {
+    return {
+      title: "Brak statystyk 2. połowy w H2H",
+      message:
+        "Brak bezpośrednich spotkań ze statystykami 2. połowy " +
+        "między tymi drużynami.",
+    };
+  }
+  return {
+    title: "Brak spotkań H2H",
+    message: "Brak bezpośrednich spotkań między drużynami w bazie danych.",
+  };
+}
+
 /** Empty-state copy when a team has no history for the selected period. */
 export function matchPrematchEmptyCopy(
   teamName: string,

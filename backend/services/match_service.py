@@ -794,7 +794,11 @@ def get_match_details(
     h2h_frame = match_repository.fetch_head_to_head_for_match(
         home_team_id,
         away_team_id,
-        exclude_match_id=match_id)
+        exclude_match_id=match_id,
+        match_period=analysis_period)
+    h2h_frame = matches_with_period_results(
+        h2h_frame,
+        analysis_period)
     head_to_head = _build_head_to_head_summary(
         home_team_id,
         away_team_id,

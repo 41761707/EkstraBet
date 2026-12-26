@@ -4,6 +4,8 @@ from __future__ import annotations
 import pandas as pd
 from backend.database import get_db_connection
 from backend.repositories.match_repository import (
+    football_h2h_score_joins,
+    football_h2h_select_columns,
     football_history_period_filter,
     football_history_period_join,
     football_history_stat_columns)
@@ -165,35 +167,39 @@ def fetch_team_played_matches(
 def fetch_head_to_head_matches(
     team_1_id: int,
     team_2_id: int,
-    limit: int = 5) -> pd.DataFrame:
+    limit: int = 5,
+    match_period: FootballMatchPeriod = FootballMatchPeriod.FULL
+) -> pd.DataFrame:
     """Return recent head-to-head matches between two teams."""
-    from backend.repositories.match_repository import (
-        _HOCKEY_MATCHES_ADD_JOIN,
-        _HOCKEY_SCORE_RESOLUTION_COLUMNS,
-        _MATCH_BASE_COLUMNS,
-        _MATCH_SCORE_RESOLUTION_COLUMNS,
-        _MATCH_SCORE_RESOLUTION_JOIN)
-
+    conditions = [
+        """(
+            (m.home_team = %s AND m.away_team = %s)
+            OR (m.home_team = %s AND m.away_team = %s)
+        )""",
+        "m.result != '0'"]
+    params: list[object] = [
+        team_1_id,
+        team_2_id,
+        team_2_id,
+        team_1_id]
+    period_condition, period_params = football_history_period_filter(
+        match_period)
+    if period_condition:
+        conditions.append(period_condition)
+        params.extend(period_params)
+    params.append(limit)
+    where_clause = " AND ".join(conditions)
     query = f"""
         SELECT
-            {_MATCH_BASE_COLUMNS},
-            {_MATCH_SCORE_RESOLUTION_COLUMNS},
-            {_HOCKEY_SCORE_RESOLUTION_COLUMNS}
+            {football_h2h_select_columns(match_period)}
         FROM matches m
         JOIN teams t1 ON m.home_team = t1.id
         JOIN teams t2 ON m.away_team = t2.id
-        {_MATCH_SCORE_RESOLUTION_JOIN}
-        {_HOCKEY_MATCHES_ADD_JOIN}
-        WHERE (
-            (m.home_team = %s AND m.away_team = %s)
-            OR (m.home_team = %s AND m.away_team = %s)
-        )
-            AND m.result != '0'
+        {football_history_period_join(match_period)}
+        {football_h2h_score_joins(match_period)}
+        WHERE {where_clause}
         ORDER BY m.game_date DESC
         LIMIT %s
     """
     with get_db_connection() as conn:
-        return pd.read_sql(
-            query,
-            conn,
-            params=(team_1_id, team_2_id, team_2_id, team_1_id, limit))
+        return pd.read_sql(query, conn, params=tuple(params))

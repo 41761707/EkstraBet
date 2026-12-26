@@ -219,6 +219,58 @@ class TestTeamService(unittest.TestCase):
         assert profile["head_to_head"] is not None
         self.assertEqual(profile["head_to_head"]["opponent_id"], 20)
         self.assertEqual(profile["head_to_head"]["wins"], 1)
+        self.assertEqual(
+            mock_fetch_h2h.call_args.kwargs["match_period"],
+            FootballMatchPeriod.FULL)
+
+    @patch(
+        "backend.services.team_service.league_repository"
+        ".fetch_special_round_names",
+        return_value={})
+    @patch(
+        "backend.services.team_service.team_repository.fetch_head_to_head_matches")
+    @patch(
+        "backend.services.team_service.team_repository.team_exists",
+        return_value=True)
+    @patch(
+        "backend.services.team_service.team_repository.fetch_team_played_matches",
+        return_value=pd.DataFrame())
+    @patch(
+        "backend.services.team_service.team_repository.fetch_team_by_id")
+    def test_get_team_profile_uses_period_head_to_head(
+        self,
+        mock_fetch_team: unittest.mock.MagicMock,
+        _mock_fetch_matches: unittest.mock.MagicMock,
+        _mock_team_exists: unittest.mock.MagicMock,
+        mock_fetch_h2h: unittest.mock.MagicMock,
+        _mock_special_rounds: unittest.mock.MagicMock) -> None:
+        mock_fetch_team.return_value = self._team_frame()
+        h2h = self._matches_frame().head(1).copy()
+        h2h.loc[0, "home_team_goals"] = 0
+        h2h.loc[0, "away_team_goals"] = 1
+        mock_fetch_h2h.return_value = h2h
+
+        profile = get_team_profile(
+            10,
+            12,
+            opponent_id=20,
+            match_period=FootballMatchPeriod.FIRST_HALF)
+
+        assert profile is not None
+        assert profile["head_to_head"] is not None
+        self.assertEqual(
+            mock_fetch_h2h.call_args.kwargs["match_period"],
+            FootballMatchPeriod.FIRST_HALF)
+        self.assertEqual(profile["head_to_head"]["wins"], 0)
+        self.assertEqual(profile["head_to_head"]["losses"], 1)
+        self.assertEqual(profile["head_to_head"]["goals_for"], 0)
+        self.assertEqual(profile["head_to_head"]["goals_conceded"], 1)
+        self.assertEqual(
+            profile["head_to_head"]["meetings"][0]["home_goals"],
+            0)
+        self.assertEqual(
+            profile["head_to_head"]["meetings"][0]["result"],
+            "2")
 
     def _period_matches_frame(self) -> pd.DataFrame:
         frame = self._matches_frame().copy()

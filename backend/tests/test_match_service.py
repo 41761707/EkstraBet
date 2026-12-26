@@ -1398,6 +1398,68 @@ class TestMatchService(unittest.TestCase):
             FootballMatchPeriod.SECOND_HALF)
 
     @patch(
+        "backend.services.match_service.match_repository.fetch_match_by_id")
+    def test_get_match_details_uses_period_head_to_head(
+            self,
+            mock_fetch_match: unittest.mock.MagicMock) -> None:
+        self._patch_match_details_deps()
+        mock_fetch_match.return_value = self._sample_match_frame()
+        h2h = self._history_frame(
+            home_goals=0,
+            away_goals=1,
+            result="1")
+        h2h.loc[0, "away_id"] = 20
+        h2h.loc[0, "away_name"] = "Lech"
+        with patch(
+                "backend.services.match_service.match_repository"
+                ".fetch_head_to_head_for_match",
+                return_value=h2h) as mock_fetch_h2h:
+            details = get_match_details(
+                100,
+                match_period=FootballMatchPeriod.FIRST_HALF)
+
+        assert details is not None
+        self.assertEqual(
+            mock_fetch_h2h.call_args.kwargs["match_period"],
+            FootballMatchPeriod.FIRST_HALF)
+        summary = details["head_to_head"]
+        self.assertEqual(summary["played"], 1)
+        self.assertEqual(summary["wins"], 0)
+        self.assertEqual(summary["draws"], 0)
+        self.assertEqual(summary["losses"], 1)
+        self.assertEqual(summary["goals_for"], 0)
+        self.assertEqual(summary["goals_conceded"], 1)
+        meeting = summary["meetings"][0]
+        self.assertEqual(meeting["home_goals"], 0)
+        self.assertEqual(meeting["away_goals"], 1)
+        self.assertEqual(meeting["result"], "2")
+        self.assertIsNone(meeting["score_resolution"])
+
+    @patch(
+        "backend.services.match_service.match_repository.fetch_match_by_id")
+    def test_get_match_details_drops_period_h2h_without_goals(
+            self,
+            mock_fetch_match: unittest.mock.MagicMock) -> None:
+        self._patch_match_details_deps()
+        mock_fetch_match.return_value = self._sample_match_frame()
+        h2h = self._history_frame(
+            home_goals=0,
+            away_goals=1,
+            result="1")
+        h2h.loc[0, "home_team_goals"] = None
+        with patch(
+                "backend.services.match_service.match_repository"
+                ".fetch_head_to_head_for_match",
+                return_value=h2h):
+            details = get_match_details(
+                100,
+                match_period=FootballMatchPeriod.FIRST_HALF)
+
+        assert details is not None
+        self.assertEqual(details["head_to_head"]["played"], 0)
+        self.assertEqual(details["head_to_head"]["meetings"], [])
+
+    @patch(
         "backend.services.match_service.match_repository"
         ".fetch_hockey_match_events",
         return_value=pd.DataFrame())
@@ -1430,14 +1492,21 @@ class TestMatchService(unittest.TestCase):
                 "backend.services.match_service.match_repository"
                 ".fetch_team_matches_before_date",
                 return_value=pd.DataFrame()) as mock_history:
-            details = get_match_details(
-                100,
-                match_period=FootballMatchPeriod.FIRST_HALF)
+            with patch(
+                    "backend.services.match_service.match_repository"
+                    ".fetch_head_to_head_for_match",
+                    return_value=pd.DataFrame()) as mock_h2h:
+                details = get_match_details(
+                    100,
+                    match_period=FootballMatchPeriod.FIRST_HALF)
         assert details is not None
         self.assertEqual(details["analysis_period"], "full")
         self.assertIsNone(details["stats_by_period"])
         self.assertEqual(
             mock_history.call_args_list[0].kwargs["match_period"],
+            FootballMatchPeriod.FULL)
+        self.assertEqual(
+            mock_h2h.call_args.kwargs["match_period"],
             FootballMatchPeriod.FULL)
 
     @patch(

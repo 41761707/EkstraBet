@@ -8,7 +8,11 @@ import { FootballTeamPeriodSelector } from "@/components/teams/FootballTeamPerio
 import { HockeyTeamRosterSection } from "@/components/teams/HockeyTeamRosterSection";
 import { TeamSeasonChartsSection } from "@/components/teams/TeamSeasonChartsSection";
 import { TeamSportSeasonChartsSection } from "@/components/teams/TeamSportSeasonChartsSection";
-import { teamSeasonChartsEmptyCopy } from "@/components/teams/teamSeasonChartsPeriod";
+import {
+  teamHeadToHeadEmptyCopy,
+  teamHeadToHeadSectionTitle,
+  teamSeasonChartsEmptyCopy,
+} from "@/components/teams/teamSeasonChartsPeriod";
 import { TeamSplitStatsTable } from "@/components/TeamSplitStatsTable";
 import {
   ApiError,
@@ -25,6 +29,8 @@ import {
   BASKETBALL_SPORT_ID,
   FOOTBALL_SPORT_ID,
   HOCKEY_SPORT_ID,
+  type FootballMatchPeriod,
+  type HeadToHeadSummary,
   type HockeyTeamRoster,
 } from "@/types/api";
 
@@ -304,51 +310,15 @@ export default async function TeamPage({
           ) : null}
 
           {profile.head_to_head ? (
-            <ExpandableSection
-              title={`Bezpośrednie mecze (H2H) vs ${profile.head_to_head.opponent_id}`}
-            >
-              <div className="space-y-4">
-                <div className="grid gap-3 rounded-xl border border-border bg-surface p-4 sm:grid-cols-2 lg:grid-cols-4">
-                  <H2HStat
-                    label="Rozegrane"
-                    value={profile.head_to_head.played}
-                  />
-                  <H2HStat
-                    label="Bilans"
-                    value={`${profile.head_to_head.wins}Z ${profile.head_to_head.draws}R ${profile.head_to_head.losses}P`}
-                  />
-                  <H2HStat
-                    label="Bramki"
-                    value={`${profile.head_to_head.goals_for}:${profile.head_to_head.goals_conceded}`}
-                  />
-                  {sportId !== HOCKEY_SPORT_ID ? (
-                    <H2HStat
-                      label="BTTS"
-                      value={`${profile.head_to_head.btts_percentage.toFixed(1)}%`}
-                    />
-                  ) : null}
-                </div>
-                {profile.head_to_head.meetings.length > 0 ? (
-                  <div className="grid gap-3">
-                    {profile.head_to_head.meetings.map((match) => (
-                      <MatchCard
-                        key={match.id}
-                        match={match}
-                        highlightTeamId={teamId}
-                        seasonId={selectedSeasonId}
-                        leagueId={queryBase.leagueId}
-                      />
-                    ))}
-                  </div>
-                ) : (
-                  <StatusMessage
-                    variant="empty"
-                    title="Brak spotkań H2H"
-                    message="Nie znaleziono bezpośrednich spotkań z tym przeciwnikiem."
-                  />
-                )}
-              </div>
-            </ExpandableSection>
+            <TeamHeadToHeadSection
+              teamId={teamId}
+              opponentId={profile.head_to_head.opponent_id}
+              headToHead={profile.head_to_head}
+              analysisPeriod={analysisPeriod}
+              sportId={sportId}
+              seasonId={selectedSeasonId}
+              leagueId={queryBase.leagueId}
+            />
           ) : null}
         </div>
       </div>
@@ -392,6 +362,75 @@ async function loadOptionalHockeyRoster(
         : "Nie udało się załadować składu drużyny.";
     return { roster: null, errorMessage: message };
   }
+}
+
+interface TeamHeadToHeadSectionProps {
+  teamId: number;
+  opponentId: number;
+  headToHead: HeadToHeadSummary;
+  analysisPeriod: FootballMatchPeriod;
+  sportId: number | null;
+  seasonId: number;
+  leagueId?: number;
+}
+
+function TeamHeadToHeadSection({
+  teamId,
+  opponentId,
+  headToHead,
+  analysisPeriod,
+  sportId,
+  seasonId,
+  leagueId,
+}: TeamHeadToHeadSectionProps) {
+  const emptyCopy = teamHeadToHeadEmptyCopy(analysisPeriod);
+
+  return (
+    <ExpandableSection
+      title={teamHeadToHeadSectionTitle(opponentId, analysisPeriod)}
+    >
+      <div className="space-y-4">
+        {headToHead.played > 0 ? (
+          <div className="grid gap-3 rounded-xl border border-border bg-surface p-4 sm:grid-cols-2 lg:grid-cols-4">
+            <H2HStat label="Rozegrane" value={headToHead.played} />
+            <H2HStat
+              label="Bilans"
+              value={`${headToHead.wins}Z ${headToHead.draws}R ${headToHead.losses}P`}
+            />
+            <H2HStat
+              label="Bramki"
+              value={`${headToHead.goals_for}:${headToHead.goals_conceded}`}
+            />
+            {sportId !== HOCKEY_SPORT_ID ? (
+              <H2HStat
+                label="BTTS"
+                value={`${headToHead.btts_percentage.toFixed(1)}%`}
+              />
+            ) : null}
+          </div>
+        ) : null}
+        {headToHead.meetings.length > 0 ? (
+          <div className="grid gap-3">
+            {headToHead.meetings.map((match) => (
+              <MatchCard
+                key={match.id}
+                match={match}
+                highlightTeamId={teamId}
+                seasonId={seasonId}
+                leagueId={leagueId}
+              />
+            ))}
+          </div>
+        ) : (
+          <StatusMessage
+            variant="empty"
+            title={emptyCopy.title}
+            message={emptyCopy.message}
+          />
+        )}
+      </div>
+    </ExpandableSection>
+  );
 }
 
 interface H2HStatProps {

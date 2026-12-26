@@ -137,7 +137,7 @@ function MatchPageContent({
     homeTeam: match.home_team,
     awayTeam: match.away_team,
     prediction: match.prediction_analysis,
-    headToHeadMeetings: match.head_to_head.meetings,
+    headToHeadMeetings: cardMatch.head_to_head.meetings,
     homeHistory: cardHistories.homeHistory,
     awayHistory: cardHistories.awayHistory,
   });
