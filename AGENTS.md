@@ -114,32 +114,40 @@ Wspólne, niezależnie od języka:
 
 ## Testy
 
-Piszemy testy tam, gdzie psuje się logika, a nie tam, gdzie stoi zdanie.
+Piszemy test tam, gdzie psuje się logika i kliknięcie tego nie złapie
+albo złapie za późno. Test bez takiej roli jest zbędny: zjada czas,
+tokeny i utrzymanie. Plan z punktem „Testy” nie jest powodem, żeby
+pisać test. Osobne podzadanie „dopisz testy po implementacji” też nie.
 
 **Zostają**
 
 - Testy jednostkowe backendu (`backend/tests/`, `api/tests/`, `models/tests/`):
-  mapowanie, walidacja, matematyka, kontrakt zapytania. To jest główna siatka.
-- Testy czystych funkcji frontendu (`*.test.ts` przy `lib/` i modelach bez
-  DOM): parsowanie daty, parametry filtrów, grupowanie kursów, skład hokeja.
-  Asercja dotyczy wartości zwrotnej, nie tekstu na ekranie.
+  ranking Elo / gap / Czech, inferencja ze statystyk meczowych, mapowanie
+  `NULL` kontra zero, walidacja, kontrakt zapytania. To jest główna siatka.
+- Test czystej funkcji frontendu tylko wtedy, gdy pilnuje wartości, której
+  ekran nie pokazuje wprost: parsowanie daty, złożenie query, grupowanie
+  kursów, skład hokeja. Asercja dotyczy wartości zwrotnej.
 
 **Nie piszemy**
 
+- Testów „czy na stronie widać pierwszą połowę / ten tytuł / ten komunikat”.
+  To widać po kliknięciu. Właściciel i tak sprawdza ekran przed produkcją.
+- Testów, które asercją trzymają polski napis, nawet gdy napis wychodzi
+  z helpera, a nie z HTML.
 - Testów komponentów, które robią `renderToStaticMarkup` (albo Testing
-  Library) i sprawdzają, czy w HTML jest polski napis, klasa CSS, `href`
-  albo `aria-*`.
-- Testów „czy na stronie jest ten tytuł”. Właściciel poprawia potem język
-  interfejsu i musi poprawiać też test. Test nie łapie złego layoutu, bo
-  nie otwiera przeglądarki.
-- Testów integracyjnych i end-to-end frontendu na zapas. Nie zastępują
-  powyższych. Ekran sprawdza człowiek; gdy trzeba, skill `ui-test`.
+  Library) i sprawdzają HTML, klasę CSS, `href` albo `aria-*`.
+- Testów integracyjnych i end-to-end frontendu na zapas. Ekran sprawdza
+  człowiek; gdy trzeba, skill `ui-test`.
+- Testów czatu, dopóki mechanizm jest ubogi, mało używany i czeka na
+  gruntowny refaktor. Wyjątek: właściciel wprost każe ruszać czat.
 
 Nie dopisuj stałej z napisem tylko po to, żeby test mógł ją zaimportować.
-Nie aktualizuj istniejącego testu HTML przy zmianie copy — taki test jest
-do usunięcia, nie do utrzymania. Istniejących plików `*.test.tsx` nie
-usuwaj hurtowo przy okazji innego zadania; usuń je, gdy zadanie dotyczy
-tego pliku albo gdy właściciel każe posprzątać.
+Nie aktualizuj istniejącego testu HTML ani testu copy przy zmianie języka
+interfejsu — taki test jest do usunięcia, nie do utrzymania. Istniejących
+plików `*.test.tsx` nie usuwaj hurtowo przy okazji innego zadania; usuń
+je, gdy zadanie dotyczy tego pliku albo gdy właściciel każe posprzątać.
+Gdy implementacja już dostała test logiki, nie dokładaj drugiej macierzy
+„na wszelki wypadek”.
 
 ## Jak prowadzimy zadanie
 
@@ -166,3 +174,5 @@ Miejsce na kolejne fakty operacyjne. Dopisuj datę i jedno zdanie.
 2026-12-15: zawodnika Opta i Flashscore łączymy w jednym meczu i drużynie po nazwisku i inicjale; przy jednym kandydacie zapisujemy `external_flash_id`, sporne zostawiamy puste do ręcznego uzupełnienia.
 
 2026-12-16: w `scrapper_code` (repozytorium scrapperów) nie piszemy testów — ani jednostkowych, ani pod unittest. Ta sekcja „Testy” dotyczy `backend/`, `api/` i `models/`.
+
+2026-12-26: zbędny test wypada. Nie piszemy testu wyświetlania, copy ani czatu na zapas; logikę rankingu i wyliczeń ze statystyk zostawiamy.

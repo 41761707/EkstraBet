@@ -437,11 +437,14 @@ export async function previewPrediction(
 export async function getMatchDetails(
   matchId: number,
   modelIds?: number[],
+  matchPeriod?: FootballMatchPeriod,
 ): Promise<MatchDetails> {
   const modelIdsParam =
     modelIds && modelIds.length > 0 ? modelIds.join(",") : undefined;
   const payload = await fetchApi<MatchDetails>(`/matches/${matchId}/details`, {
     model_ids: modelIdsParam,
+    match_period:
+      matchPeriod && matchPeriod !== "full" ? matchPeriod : undefined,
   });
   return normalizeMatchDetails(payload);
 }

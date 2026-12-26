@@ -91,6 +91,7 @@ export function normalizeMatchDetails(payload: MatchDetails): MatchDetails {
     prediction_analysis: payload.prediction_analysis ?? null,
     odds: payload.odds ?? [],
     stats_by_period: payload.stats_by_period ?? null,
+    analysis_period: payload.analysis_period ?? "full",
     has_player_stats: payload.has_player_stats ?? false,
     head_to_head:
       payload.head_to_head ?? emptyHeadToHead(homeTeamId, awayTeamId),

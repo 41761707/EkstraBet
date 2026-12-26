@@ -1068,6 +1068,7 @@ export interface MatchDetails {
   odds: OddsItem[];
   stats: MatchBasicStats | null;
   stats_by_period: FootballMatchStatsByPeriod | null;
+  analysis_period?: FootballMatchPeriod;
   hockey_stats: HockeyMatchStats | null;
   has_player_stats: boolean;
   head_to_head: HeadToHeadSummary;

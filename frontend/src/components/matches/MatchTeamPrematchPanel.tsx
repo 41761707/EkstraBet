@@ -6,6 +6,11 @@ import { TeamResultsChart } from "@/components/charts/TeamResultsChart";
 import { VerticalStatChart } from "@/components/charts/VerticalStatChart";
 import { ExpandableSection } from "@/components/ExpandableSection";
 import { computeSplitStatsFromHistory } from "@/components/matches/matchTeamStatsUtils";
+import {
+  matchPrematchChartTitle,
+  matchPrematchEmptyCopy,
+  withMatchPrematchPeriodTitles,
+} from "@/components/matches/matchPrematchPeriod";
 import { StatusMessage } from "@/components/StatusMessage";
 import { usePreferences } from "@/components/preferences/PreferencesProvider";
 import { TeamFormStrip } from "@/components/TeamFormStrip";
@@ -22,13 +27,17 @@ import {
 import { formatMatchDateShort } from "@/lib/format";
 import type { TeamNameDisplayPreference } from "@/lib/preferences";
 import { formatTeamName } from "@/lib/teamNameDisplay";
-import type { TeamSeasonMatchPoint } from "@/types/api";
+import type {
+  FootballMatchPeriod,
+  TeamSeasonMatchPoint,
+} from "@/types/api";
 
 interface MatchTeamPrematchPanelProps {
   teamName: string;
   history: TeamSeasonMatchPoint[];
   lookback: number;
   ouLine: number;
+  analysisPeriod?: FootballMatchPeriod;
 }
 
 function buildChartLabel(
@@ -48,6 +57,7 @@ export function MatchTeamPrematchPanel({
   history,
   lookback,
   ouLine,
+  analysisPeriod = "full",
 }: MatchTeamPrematchPanelProps) {
   const { preferences } = usePreferences();
   const teamNameDisplay = preferences.teamNameDisplay;
@@ -87,18 +97,22 @@ export function MatchTeamPrematchPanel({
   };
 
   if (history.length === 0) {
+    const emptyCopy = matchPrematchEmptyCopy(teamName, analysisPeriod);
     return (
       <StatusMessage
         variant="empty"
-        title="Brak historii meczów"
-        message={`Nie znaleziono rozegranych meczów przed datą spotkania dla ${teamName}.`}
+        title={emptyCopy.title}
+        message={emptyCopy.message}
       />
     );
   }
 
   return (
     <div className="min-w-0 space-y-4">
-      <ExpandableSection title="Statystyki" defaultOpen>
+      <ExpandableSection
+        title={matchPrematchChartTitle("Statystyki", analysisPeriod)}
+        defaultOpen
+      >
         <TeamSplitStatsTable
           overall={splitStats.overall}
           home={splitStats.home}
@@ -157,14 +171,20 @@ export function MatchTeamPrematchPanel({
         </div>
       </ExpandableSection>
 
-      <ExpandableSection title="Forma" defaultOpen>
+      <ExpandableSection
+        title={matchPrematchChartTitle("Forma", analysisPeriod)}
+        defaultOpen
+      >
         <TeamFormStrip form={form} />
       </ExpandableSection>
 
-      <ExpandableSection title="Bramki i BTTS w meczach" defaultOpen>
+      <ExpandableSection
+        title={matchPrematchChartTitle("Bramki i BTTS w meczach", analysisPeriod)}
+        defaultOpen
+      >
         <div className="grid min-w-0 gap-4 xl:grid-cols-2">
           <VerticalStatChart
-            title="Bramki w meczach"
+            title={matchPrematchChartTitle("Bramki w meczach", analysisPeriod)}
             playerName={teamName}
             thresholdLine={ouLine}
             points={chartMatches.map((match) => ({
@@ -173,7 +193,7 @@ export function MatchTeamPrematchPanel({
             }))}
           />
           <BttsMatchChart
-            title="BTTS w meczach"
+            title={matchPrematchChartTitle("BTTS w meczach", analysisPeriod)}
             teamName={teamName}
             points={chartMatches.map((match) => ({
               label: buildChartLabel(match, teamNameDisplay),
@@ -183,22 +203,30 @@ export function MatchTeamPrematchPanel({
         </div>
       </ExpandableSection>
 
-      {TEAM_MATCH_STAT_CHARTS.map((definition) => (
-        <ExpandableSection
-          key={definition.expanderTitle}
-          title={definition.expanderTitle}
-        >
-          <TeamTripleStatCharts
-            teamName={teamName}
-            chartMatches={chartMatches}
-            buildLabel={(match) => buildChartLabel(match, teamNameDisplay)}
-            definition={definition}
-            thresholdLines={statLines[definition.key]}
-          />
-        </ExpandableSection>
-      ))}
+      {TEAM_MATCH_STAT_CHARTS.map((definition) => {
+        const titledDefinition = withMatchPrematchPeriodTitles(
+          definition,
+          analysisPeriod,
+        );
+        return (
+          <ExpandableSection
+            key={definition.expanderTitle}
+            title={titledDefinition.expanderTitle}
+          >
+            <TeamTripleStatCharts
+              teamName={teamName}
+              chartMatches={chartMatches}
+              buildLabel={(match) => buildChartLabel(match, teamNameDisplay)}
+              definition={titledDefinition}
+              thresholdLines={statLines[definition.key]}
+            />
+          </ExpandableSection>
+        );
+      })}
 
-      <ExpandableSection title="Rezultaty meczów (1X2)">
+      <ExpandableSection
+        title={matchPrematchChartTitle("Rezultaty meczów (1X2)", analysisPeriod)}
+      >
         <TeamResultsChart
           teamName={teamName}
           results={chartMatches.map((match) => match.result)}
