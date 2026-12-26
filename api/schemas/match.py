@@ -179,6 +179,23 @@ class MatchBasicStats(BaseModel):
     away_red_cards: int | None = Field(None, description="Away red cards")
 
 
+class FootballMatchStatsByPeriod(BaseModel):
+    """Football match statistics split by full match and periods."""
+
+    full: MatchBasicStats | None = Field(
+        None,
+        description="Full-match statistics from the matches row")
+    first_half: MatchBasicStats | None = Field(
+        None,
+        description="First-half statistics when a period row exists")
+    second_half: MatchBasicStats | None = Field(
+        None,
+        description="Second-half statistics when a period row exists")
+    extra_time: MatchBasicStats | None = Field(
+        None,
+        description="Extra-time statistics when a period row exists")
+
+
 class HockeyMatchStats(BaseModel):
     """Hockey in-match statistics from matches and hockey_matches_add."""
 
@@ -770,6 +787,10 @@ class MatchDetails(BaseModel):
     stats: MatchBasicStats | None = Field(
         None,
         description="Football match statistics when available")
+    stats_by_period: FootballMatchStatsByPeriod | None = Field(
+        None,
+        description=(
+            "Football statistics by period. Null for other sports"))
     hockey_stats: HockeyMatchStats | None = Field(
         None,
         description="Hockey match statistics when available")

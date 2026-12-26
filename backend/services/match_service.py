@@ -19,6 +19,7 @@ from backend.repositories.match_repository import (
     MAX_MATCH_SEARCH_LIMIT)
 from backend.repositories.sport_league_repository import (
     BASKETBALL_SPORT_ID,
+    FOOTBALL_SPORT_ID,
     HOCKEY_SPORT_ID)
 from backend.services import odds_service, prediction_service
 from backend.services.match_score import map_score_resolution
@@ -27,6 +28,8 @@ from backend.services.season_tournament import date_window_is_empty
 from backend.services.season_tournament import intersect_date_bounds
 from backend.services.season_tournament import resolve_tournament_window
 from backend.sports.basketball.lineups import map_basketball_lineups
+from backend.sports.football.match_period import FootballMatchPeriod
+from backend.sports.football.match_stats import map_football_half_stats
 from backend.sports.hockey.boxscore import map_hockey_boxscore
 from backend.sports.hockey.events import map_hockey_match_events
 from backend.sports.hockey.game_rating import build_match_rating
@@ -302,6 +305,38 @@ def _map_basic_stats(row: pd.Series) -> dict[str, Any] | None:
         "home_red_cards": _optional_int(row.get("home_team_rc")),
         "away_red_cards": _optional_int(row.get("away_team_rc"))
     }
+
+
+def _map_football_stats_by_period(
+        match_id: int,
+        sport_id: int | None,
+        full_stats: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Return period stats for football; other sports stay null."""
+    if sport_id != FOOTBALL_SPORT_ID:
+        return None
+    half_stats = map_football_half_stats(
+        match_repository.fetch_football_match_half_stats(match_id))
+    return {
+        "full": full_stats,
+        "first_half": half_stats[FootballMatchPeriod.FIRST_HALF.value],
+        "second_half": half_stats[FootballMatchPeriod.SECOND_HALF.value],
+        "extra_time": half_stats[FootballMatchPeriod.EXTRA_TIME.value]}
+
+
+def _football_detail_stats(
+        match_id: int,
+        sport_id: int | None,
+        row: pd.Series) -> tuple[
+            dict[str, Any] | None,
+            dict[str, Any] | None]:
+    """Map full-match stats and the football period availability map."""
+    football_stats = None
+    if sport_id != HOCKEY_SPORT_ID:
+        football_stats = _map_basic_stats(row)
+    return football_stats, _map_football_stats_by_period(
+        match_id,
+        sport_id,
+        football_stats)
 
 
 def _league_has_player_stats(league_id: int) -> bool:
@@ -745,10 +780,11 @@ def get_match_details(
 
     sport_id = _optional_int(row.get("sport_id"))
     hockey_score_charts = _hockey_score_charts(sport_id, match_id)
-    football_stats = None
     basketball_lineups = None
-    if sport_id != HOCKEY_SPORT_ID:
-        football_stats = _map_basic_stats(row)
+    football_stats, stats_by_period = _football_detail_stats(
+        match_id,
+        sport_id,
+        row)
     hockey = _hockey_detail_sections(
         match_id,
         row,
@@ -781,6 +817,7 @@ def get_match_details(
         "prediction_analysis": prediction_analysis,
         "odds": odds,
         "stats": football_stats,
+        "stats_by_period": stats_by_period,
         "has_player_stats": has_player_stats or has_hockey_boxscore,
         "head_to_head": head_to_head,
         "home_team_history": _map_team_history(

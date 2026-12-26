@@ -779,6 +779,13 @@ export interface MatchBasicStats {
   away_red_cards: number | null;
 }
 
+export interface FootballMatchStatsByPeriod {
+  full: MatchBasicStats | null;
+  first_half: MatchBasicStats | null;
+  second_half: MatchBasicStats | null;
+  extra_time: MatchBasicStats | null;
+}
+
 export interface MatchPlayerStat {
   player_id: number;
   player_name: string;
@@ -1053,6 +1060,7 @@ export interface MatchDetails {
   prediction_analysis: PredictionPreviewResponse | null;
   odds: OddsItem[];
   stats: MatchBasicStats | null;
+  stats_by_period: FootballMatchStatsByPeriod | null;
   hockey_stats: HockeyMatchStats | null;
   has_player_stats: boolean;
   head_to_head: HeadToHeadSummary;

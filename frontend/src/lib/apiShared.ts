@@ -1,4 +1,8 @@
-import type { ApiErrorBody, HeadToHeadSummary, MatchDetails } from "@/types/api";
+import type {
+  ApiErrorBody,
+  HeadToHeadSummary,
+  MatchDetails,
+} from "@/types/api";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -86,6 +90,7 @@ export function normalizeMatchDetails(payload: MatchDetails): MatchDetails {
     hockey_score_charts: payload.hockey_score_charts ?? [],
     prediction_analysis: payload.prediction_analysis ?? null,
     odds: payload.odds ?? [],
+    stats_by_period: payload.stats_by_period ?? null,
     has_player_stats: payload.has_player_stats ?? false,
     head_to_head:
       payload.head_to_head ?? emptyHeadToHead(homeTeamId, awayTeamId),
