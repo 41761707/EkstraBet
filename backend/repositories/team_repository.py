@@ -3,6 +3,11 @@
 from __future__ import annotations
 import pandas as pd
 from backend.database import get_db_connection
+from backend.repositories.match_repository import (
+    football_history_period_filter,
+    football_history_period_join,
+    football_history_stat_columns)
+from backend.sports.football.match_period import FootballMatchPeriod
 
 _TEAM_SELECT_COLUMNS = """
     t.id,
@@ -64,11 +69,40 @@ def fetch_team_by_id(team_id: int) -> pd.DataFrame:
         return pd.read_sql(query, conn, params=(team_id,))
 
 
+def _team_played_match_stat_columns(
+        match_period: FootballMatchPeriod) -> str:
+    """Return played-match stat columns for full match or one period."""
+    if match_period == FootballMatchPeriod.FULL:
+        return """
+            m.home_team_goals,
+            m.away_team_goals,
+            m.home_team_sc,
+            m.away_team_sc,
+            m.home_team_sog,
+            m.away_team_sog,
+            m.home_team_fk,
+            m.away_team_fk,
+            m.home_team_fouls,
+            m.away_team_fouls,
+            m.home_team_ck,
+            m.away_team_ck,
+            m.home_team_off,
+            m.away_team_off,
+            m.home_team_yc,
+            m.away_team_yc,
+            m.home_team_rc,
+            m.away_team_rc"""
+    # helper zwraca gole razem z resztą statystyk okresu
+    return football_history_stat_columns(match_period)
+
+
 def fetch_team_played_matches(
     team_id: int,
     season_id: int | None = None,
     league_id: int | None = None,
-    limit: int | None = None) -> pd.DataFrame:
+    limit: int | None = None,
+    match_period: FootballMatchPeriod = FootballMatchPeriod.FULL
+) -> pd.DataFrame:
     """Return played matches for a team"""
     conditions = [
         "(m.home_team = %s OR m.away_team = %s)",
@@ -82,6 +116,12 @@ def fetch_team_played_matches(
     if league_id is not None:
         conditions.append("m.league = %s")
         params.append(league_id)
+
+    period_condition, period_params = football_history_period_filter(
+        match_period)
+    if period_condition:
+        conditions.append(period_condition)
+        params.extend(period_params)
 
     where_clause = " AND ".join(conditions)
     limit_clause = ""
@@ -98,30 +138,13 @@ def fetch_team_played_matches(
             m.round,
             m.game_date,
             m.result,
-            m.home_team_goals,
-            m.away_team_goals,
+            {_team_played_match_stat_columns(match_period)},
             m.home_team AS home_id,
             t1.name AS home_name,
             t1.shortcut AS home_shortcut,
             m.away_team AS away_id,
             t2.name AS away_name,
             t2.shortcut AS away_shortcut,
-            m.home_team_sc,
-            m.away_team_sc,
-            m.home_team_sog,
-            m.away_team_sog,
-            m.home_team_fk,
-            m.away_team_fk,
-            m.home_team_fouls,
-            m.away_team_fouls,
-            m.home_team_ck,
-            m.away_team_ck,
-            m.home_team_off,
-            m.away_team_off,
-            m.home_team_yc,
-            m.away_team_yc,
-            m.home_team_rc,
-            m.away_team_rc,
             hma.OT AS hma_ot,
             hma.SO AS hma_so,
             hma.OTwinner AS hma_ot_winner,
@@ -129,6 +152,7 @@ def fetch_team_played_matches(
         FROM matches m
         JOIN teams t1 ON m.home_team = t1.id
         JOIN teams t2 ON m.away_team = t2.id
+        {football_history_period_join(match_period)}
         LEFT JOIN hockey_matches_add hma ON m.id = hma.match_id
         WHERE {where_clause}
         ORDER BY m.game_date DESC

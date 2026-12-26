@@ -7,6 +7,9 @@ from datetime import date, datetime, time, timedelta
 import pandas as pd
 
 from backend.database import get_db_connection
+from backend.sports.football.match_period import (
+    FootballMatchPeriod,
+    football_match_period_db_value)
 from backend.sports.hockey.game_rating import (
     DEFAULT_SAVE_RATE,
     MIN_SEASON_SHOTS_AGAINST)
@@ -158,6 +161,47 @@ _MATCH_SELECT_COLUMNS = f"""
     {_HOCKEY_SCORE_RESOLUTION_COLUMNS}
 """
 
+_MATCH_HISTORY_IDENTITY_COLUMNS = """
+    m.id,
+    m.league AS league_id,
+    m.season AS season_id,
+    m.sport_id,
+    m.round,
+    m.game_date,
+    m.result,
+    m.home_team AS home_id,
+    t1.name AS home_name,
+    t1.shortcut AS home_shortcut,
+    m.away_team AS away_id,
+    t2.name AS away_name,
+    t2.shortcut AS away_shortcut
+"""
+
+_FOOTBALL_HISTORY_STAT_NAMES = (
+    "home_team_goals",
+    "away_team_goals",
+    "home_team_sc",
+    "away_team_sc",
+    "home_team_sog",
+    "away_team_sog",
+    "home_team_fk",
+    "away_team_fk",
+    "home_team_fouls",
+    "away_team_fouls",
+    "home_team_ck",
+    "away_team_ck",
+    "home_team_off",
+    "away_team_off",
+    "home_team_yc",
+    "away_team_yc",
+    "home_team_rc",
+    "away_team_rc")
+
+_FOOTBALL_HALF_STATS_JOIN = """
+        INNER JOIN football_match_half_stats fmhs
+            ON fmhs.match_id = m.id
+"""
+
 _MATCH_DETAIL_SELECT_COLUMNS = f"""
     {_MATCH_BASE_COLUMNS},
     {_MATCH_DETAIL_STATS_COLUMNS},
@@ -169,6 +213,47 @@ _MATCH_DETAIL_SELECT_COLUMNS = f"""
 MAX_MATCH_HISTORY = 50
 DEFAULT_MATCH_SEARCH_LIMIT = 10
 MAX_MATCH_SEARCH_LIMIT = 20
+
+
+def football_history_stat_columns(
+        match_period: FootballMatchPeriod) -> str:
+    """Return history stat columns from matches or one half-stat period."""
+    table_alias = (
+        "m" if match_period == FootballMatchPeriod.FULL else "fmhs")
+    return ",\n            ".join(
+        f"{table_alias}.{column}"
+        for column in _FOOTBALL_HISTORY_STAT_NAMES)
+
+
+def football_history_period_join(
+        match_period: FootballMatchPeriod) -> str:
+    """Return INNER JOIN to one half-stat period, or empty for full."""
+    if football_match_period_db_value(match_period) is None:
+        return ""
+    return _FOOTBALL_HALF_STATS_JOIN
+
+
+def football_history_period_filter(
+        match_period: FootballMatchPeriod) -> tuple[str, list[object]]:
+    """Return a bound period predicate, or empty fragments for full."""
+    db_period = football_match_period_db_value(match_period)
+    if db_period is None:
+        return "", []
+    # numer okresu idzie parametrem, nie z surowego query
+    return "fmhs.period = %s", [db_period]
+
+
+def football_match_history_select_columns(
+        match_period: FootballMatchPeriod) -> str:
+    """Return match-history SELECT columns for the requested period."""
+    if match_period == FootballMatchPeriod.FULL:
+        return _MATCH_SELECT_COLUMNS
+    return f"""
+    {_MATCH_HISTORY_IDENTITY_COLUMNS},
+            {football_history_stat_columns(match_period)},
+    {_MATCH_SCORE_RESOLUTION_COLUMNS},
+    {_HOCKEY_SCORE_RESOLUTION_COLUMNS}
+"""
 
 
 def search_matches(
@@ -389,7 +474,9 @@ def fetch_team_matches_before_date(
     before_game_date: object,
     exclude_match_id: int,
     season_id: int | None = None,
-    limit: int | None = MAX_MATCH_HISTORY) -> pd.DataFrame:
+    limit: int | None = MAX_MATCH_HISTORY,
+    match_period: FootballMatchPeriod = FootballMatchPeriod.FULL
+) -> pd.DataFrame:
     """Return played team matches strictly before a reference kick-off."""
     conditions = [
         "(m.home_team = %s OR m.away_team = %s)",
@@ -406,6 +493,12 @@ def fetch_team_matches_before_date(
         conditions.append("m.season = %s")
         params.append(season_id)
 
+    period_condition, period_params = football_history_period_filter(
+        match_period)
+    if period_condition:
+        conditions.append(period_condition)
+        params.extend(period_params)
+
     where_clause = " AND ".join(conditions)
     limit_clause = ""
     if limit is not None:
@@ -414,10 +507,11 @@ def fetch_team_matches_before_date(
 
     query = f"""
         SELECT
-            {_MATCH_SELECT_COLUMNS}
+            {football_match_history_select_columns(match_period)}
         FROM matches m
         JOIN teams t1 ON m.home_team = t1.id
         JOIN teams t2 ON m.away_team = t2.id
+        {football_history_period_join(match_period)}
         {_MATCH_SCORE_RESOLUTION_JOIN}
         {_HOCKEY_MATCHES_ADD_JOIN}
         WHERE {where_clause}

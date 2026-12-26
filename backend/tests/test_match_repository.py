@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 import pandas as pd
 
 from backend.repositories import match_repository
+from backend.sports.football.match_period import FootballMatchPeriod
 
 
 class TestFetchDailyMatches(unittest.TestCase):
@@ -133,6 +134,90 @@ class TestFetchTeamMatchesBeforeDate(unittest.TestCase):
         self.assertEqual(
             args.kwargs["params"],
             (490, 490, kickoff, 100, match_repository.MAX_MATCH_HISTORY))
+
+    @patch("backend.repositories.match_repository.pd.read_sql")
+    @patch("backend.repositories.match_repository.get_db_connection")
+    def test_full_period_keeps_matches_columns_without_half_join(
+        self,
+        mock_get_conn: MagicMock,
+        mock_read_sql: MagicMock) -> None:
+        self._mock_connection(mock_get_conn)
+        mock_read_sql.return_value = pd.DataFrame()
+        kickoff = datetime(2026, 3, 15, 18, 0)
+
+        match_repository.fetch_team_matches_before_date(
+            team_id=490,
+            before_game_date=kickoff,
+            exclude_match_id=100,
+            match_period=FootballMatchPeriod.FULL)
+
+        query = mock_read_sql.call_args.args[0]
+        self.assertIn("m.home_team_goals", query)
+        self.assertIn("m.away_team_ck", query)
+        self.assertNotIn("football_match_half_stats", query)
+        self.assertNotIn("fmhs.", query)
+        self.assertIn("hma.OT AS hma_ot", query)
+
+    @patch("backend.repositories.match_repository.pd.read_sql")
+    @patch("backend.repositories.match_repository.get_db_connection")
+    def test_half_period_joins_one_period_and_aliases_home_away(
+        self,
+        mock_get_conn: MagicMock,
+        mock_read_sql: MagicMock) -> None:
+        self._mock_connection(mock_get_conn)
+        mock_read_sql.return_value = pd.DataFrame()
+        kickoff = datetime(2026, 3, 15, 18, 0)
+        period_cases = (
+            (FootballMatchPeriod.FIRST_HALF, 1),
+            (FootballMatchPeriod.SECOND_HALF, 2),
+            (FootballMatchPeriod.EXTRA_TIME, 3))
+
+        for match_period, db_period in period_cases:
+            with self.subTest(match_period=match_period):
+                match_repository.fetch_team_matches_before_date(
+                    team_id=490,
+                    before_game_date=kickoff,
+                    exclude_match_id=100,
+                    match_period=match_period)
+                args = mock_read_sql.call_args
+                query = args.args[0]
+                self.assertIn(
+                    "INNER JOIN football_match_half_stats fmhs",
+                    query)
+                self.assertNotIn(
+                    "LEFT JOIN football_match_half_stats",
+                    query)
+                self.assertIn("fmhs.period = %s", query)
+                self.assertNotIn(f"fmhs.period = {db_period}", query)
+                self.assertIn("fmhs.home_team_goals", query)
+                self.assertIn("fmhs.away_team_goals", query)
+                self.assertIn("fmhs.home_team_ck", query)
+                self.assertIn("fmhs.away_team_ck", query)
+                self.assertNotIn("m.home_team_goals", query)
+                self.assertNotIn("COALESCE", query)
+                self.assertIn("m.result", query)
+                self.assertEqual(
+                    args.kwargs["params"],
+                    (490, 490, kickoff, 100, db_period,
+                     match_repository.MAX_MATCH_HISTORY))
+
+    @patch("backend.repositories.match_repository.pd.read_sql")
+    @patch("backend.repositories.match_repository.get_db_connection")
+    def test_head_to_head_query_stays_full_match(
+        self,
+        mock_get_conn: MagicMock,
+        mock_read_sql: MagicMock) -> None:
+        self._mock_connection(mock_get_conn)
+        mock_read_sql.return_value = pd.DataFrame()
+
+        match_repository.fetch_head_to_head_for_match(
+            home_team_id=10,
+            away_team_id=20,
+            exclude_match_id=100)
+
+        query = mock_read_sql.call_args.args[0]
+        self.assertIn("m.home_team_goals", query)
+        self.assertNotIn("football_match_half_stats", query)
 
 
 if __name__ == "__main__":
