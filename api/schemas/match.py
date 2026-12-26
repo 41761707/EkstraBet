@@ -12,6 +12,11 @@ from api.schemas.prediction import PredictionPreviewResponse
 FormResult = Literal["W", "D", "L", "WPD", "PPD"]
 HockeyLineupStatus = Literal["confirmed", "probable"]
 HockeyPredictionStage = Literal["initial", "final"]
+FootballMatchPeriodValue = Literal[
+    "full",
+    "first_half",
+    "second_half",
+    "extra_time"]
 
 
 class TeamInMatch(BaseModel):
@@ -791,6 +796,10 @@ class MatchDetails(BaseModel):
         None,
         description=(
             "Football statistics by period. Null for other sports"))
+    analysis_period: FootballMatchPeriodValue = Field(
+        "full",
+        description=(
+            "Period used to build home and away prematch histories"))
     hockey_stats: HockeyMatchStats | None = Field(
         None,
         description="Hockey match statistics when available")

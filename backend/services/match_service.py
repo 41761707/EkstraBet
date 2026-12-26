@@ -46,7 +46,9 @@ from backend.sports.hockey.schedule_context import (
 from backend.sports.hockey.season_match_point import map_hockey_season_match_point
 from backend.services.team_service import (
     _build_head_to_head_summary,
-    _map_season_match_point)
+    _map_season_match_point,
+    matches_with_period_results,
+    resolve_analysis_match_period)
 
 logger = logging.getLogger(__name__)
 
@@ -731,9 +733,39 @@ def _fill_played_hockey(
         home_team_id)
 
 
+def _load_analysis_histories(
+        home_team_id: int,
+        away_team_id: int,
+        game_date: object,
+        match_id: int,
+        analysis_period: FootballMatchPeriod) -> tuple[
+            pd.DataFrame,
+            pd.DataFrame]:
+    """Load prematch histories for the analysis period."""
+    home_history_frame = match_repository.fetch_team_matches_before_date(
+        home_team_id,
+        game_date,
+        exclude_match_id=match_id,
+        match_period=analysis_period)
+    away_history_frame = match_repository.fetch_team_matches_before_date(
+        away_team_id,
+        game_date,
+        exclude_match_id=match_id,
+        match_period=analysis_period)
+    home_history = matches_with_period_results(
+        home_history_frame,
+        analysis_period)
+    away_history = matches_with_period_results(
+        away_history_frame,
+        analysis_period)
+    return home_history, away_history
+
+
 def get_match_details(
     match_id: int,
-    model_ids: list[int] | None = None) -> dict[str, Any] | None:
+    model_ids: list[int] | None = None,
+    match_period: FootballMatchPeriod = FootballMatchPeriod.FULL
+) -> dict[str, Any] | None:
     """Return match details or None when the match does not exist."""
     frame = match_repository.fetch_match_by_id(match_id)
     if frame.empty:
@@ -754,6 +786,10 @@ def get_match_details(
     away_team_id = int(row["away_id"])
     game_date = row["game_date"]
     has_player_stats = _league_has_player_stats(int(row["league_id"]))
+    sport_id = _optional_int(row.get("sport_id"))
+    analysis_period = resolve_analysis_match_period(
+        sport_id,
+        match_period)
 
     h2h_frame = match_repository.fetch_head_to_head_for_match(
         home_team_id,
@@ -765,22 +801,76 @@ def get_match_details(
         h2h_frame,
         special_rounds)
 
-    home_history_frame = match_repository.fetch_team_matches_before_date(
+    home_history_frame, away_history_frame = _load_analysis_histories(
         home_team_id,
-        game_date,
-        exclude_match_id=match_id)
-    away_history_frame = match_repository.fetch_team_matches_before_date(
         away_team_id,
         game_date,
-        exclude_match_id=match_id)
+        match_id,
+        analysis_period)
 
     boxscore = None
     if has_player_stats and summary["is_played"]:
         boxscore = _map_match_boxscore(match_id)
 
-    sport_id = _optional_int(row.get("sport_id"))
-    hockey_score_charts = _hockey_score_charts(sport_id, match_id)
-    basketball_lineups = None
+    sport_fields = _match_detail_sport_fields(
+        match_id,
+        row,
+        summary,
+        sport_id,
+        game_date,
+        home_team_id,
+        away_team_id,
+        home_history_frame,
+        away_history_frame)
+    has_hockey_boxscore = sport_fields["hockey_boxscore"] is not None
+
+    return {
+        **summary,
+        "sport_id": sport_id,
+        "final_predictions": final_predictions,
+        "hockey_score_charts": sport_fields["hockey_score_charts"],
+        "prediction_analysis": prediction_analysis,
+        "odds": odds,
+        "stats": sport_fields["stats"],
+        "stats_by_period": sport_fields["stats_by_period"],
+        "analysis_period": analysis_period.value,
+        "has_player_stats": has_player_stats or has_hockey_boxscore,
+        "head_to_head": head_to_head,
+        "home_team_history": _map_team_history(
+            home_team_id,
+            home_history_frame),
+        "away_team_history": _map_team_history(
+            away_team_id,
+            away_history_frame),
+        "boxscore": boxscore,
+        **{
+            key: sport_fields[key]
+            for key in (
+                "hockey_stats",
+                "hockey_lineups",
+                "hockey_boxscore",
+                "hockey_game_rating",
+                "hockey_events",
+                "hockey_prediction_stage",
+                "hockey_schedule_context",
+                "hockey_player_predictions",
+                "basketball_lineups")
+        },
+        "model_assessments": _safe_fetch_match_assessments(match_id)
+    }
+
+
+def _match_detail_sport_fields(
+        match_id: int,
+        row: pd.Series,
+        summary: dict[str, Any],
+        sport_id: int | None,
+        game_date: object,
+        home_team_id: int,
+        away_team_id: int,
+        home_history_frame: pd.DataFrame,
+        away_history_frame: pd.DataFrame) -> dict[str, Any]:
+    """Collect sport-specific stats, lineups and hockey extras."""
     football_stats, stats_by_period = _football_detail_stats(
         match_id,
         sport_id,
@@ -795,7 +885,7 @@ def get_match_details(
         away_team_id,
         home_history_frame,
         away_history_frame)
-
+    basketball_lineups = None
     if sport_id == BASKETBALL_SPORT_ID:
         lineup_frame = match_repository.fetch_basketball_match_lineups(
             match_id)
@@ -805,29 +895,10 @@ def get_match_details(
             summary["home_team"]["name"],
             away_team_id,
             summary["away_team"]["name"])
-
-    has_hockey_boxscore = hockey["hockey_boxscore"] is not None
-    model_assessments = _safe_fetch_match_assessments(match_id)
-
     return {
-        **summary,
-        "sport_id": sport_id,
-        "final_predictions": final_predictions,
-        "hockey_score_charts": hockey_score_charts,
-        "prediction_analysis": prediction_analysis,
-        "odds": odds,
+        "hockey_score_charts": _hockey_score_charts(sport_id, match_id),
         "stats": football_stats,
         "stats_by_period": stats_by_period,
-        "has_player_stats": has_player_stats or has_hockey_boxscore,
-        "head_to_head": head_to_head,
-        "home_team_history": _map_team_history(
-            home_team_id,
-            home_history_frame),
-        "away_team_history": _map_team_history(
-            away_team_id,
-            away_history_frame),
-        "boxscore": boxscore,
-        **hockey,
         "basketball_lineups": basketball_lineups,
-        "model_assessments": model_assessments
+        **hockey
     }

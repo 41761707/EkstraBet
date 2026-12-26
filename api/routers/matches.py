@@ -16,6 +16,7 @@ from backend.repositories.match_repository import (
     DEFAULT_MATCH_SEARCH_LIMIT,
     MAX_MATCH_SEARCH_LIMIT)
 from backend.services import match_service
+from backend.sports.football.match_period import FootballMatchPeriod
 
 # Konfiguracja logowania
 logger = logging.getLogger(__name__)
@@ -297,14 +298,20 @@ async def get_match_details(
     match_id: int = Path(..., ge=1, description="Match ID"),
     model_ids: str | None = Query(
         None,
-        description="Comma-separated model IDs, e.g. '1,2,3'")
+        description="Comma-separated model IDs, e.g. '1,2,3'"),
+    match_period: FootballMatchPeriod = Query(
+        FootballMatchPeriod.FULL,
+        description=(
+            "Football analysis period for prematch histories: "
+            "full, first_half, second_half or extra_time"))
 ) -> MatchDetails:
     """Return teams, score, predictions, odds and basic stats for a match."""
     parsed_model_ids = parse_id_list(model_ids)
     try:
         details = match_service.get_match_details(
             match_id,
-            model_ids=parsed_model_ids)
+            model_ids=parsed_model_ids,
+            match_period=match_period)
         if details is None:
             raise HTTPException(
                 status_code=404,

@@ -14,6 +14,7 @@ os.environ.setdefault("SECRET_KEY", "test-secret-key-for-unit-tests-only")
 os.environ.setdefault("AUTH_ENABLED", "false")
 
 from api.main import create_app
+from backend.sports.football.match_period import FootballMatchPeriod
 
 
 def _season_match_point(
@@ -300,6 +301,77 @@ class TestMatchesRouter(unittest.TestCase):
     def test_invalid_model_ids_format_returns_400(self) -> None:
         response = self.client.get("/matches/100/details?model_ids=abc")
         self.assertEqual(response.status_code, 400)
+
+    def test_invalid_match_period_returns_422(self) -> None:
+        response = self.client.get(
+            "/matches/100/details?match_period=half_time")
+        self.assertEqual(response.status_code, 422)
+
+    @patch("api.routers.matches.match_service.get_match_details")
+    def test_get_match_details_passes_match_period(
+            self,
+            mock_get_details: unittest.mock.MagicMock) -> None:
+        mock_get_details.return_value = {
+            "id": 100,
+            "league_id": 1,
+            "season_id": 12,
+            "sport_id": 1,
+            "round": 5,
+            "round_label": "5",
+            "game_date": datetime(2025, 3, 15, 18, 0),
+            "home_team": {
+                "id": 10,
+                "name": "Legia",
+                "shortcut": "LEG"},
+            "away_team": {
+                "id": 20,
+                "name": "Lech",
+                "shortcut": "LPO"},
+            "home_goals": 2,
+            "away_goals": 1,
+            "result": "1",
+            "is_played": True,
+            "final_predictions": [],
+            "odds": [],
+            "stats": None,
+            "stats_by_period": {
+                "full": None,
+                "first_half": None,
+                "second_half": None,
+                "extra_time": None},
+            "analysis_period": "second_half",
+            "hockey_stats": None,
+            "hockey_boxscore": None,
+            "hockey_lineups": None,
+            "hockey_events": None,
+            "basketball_lineups": None,
+            "has_player_stats": False,
+            "head_to_head": {
+                "team_id": 10,
+                "opponent_id": 20,
+                "played": 0,
+                "wins": 0,
+                "draws": 0,
+                "losses": 0,
+                "goals_for": 0,
+                "goals_conceded": 0,
+                "btts_count": 0,
+                "btts_percentage": 0.0,
+                "avg_goals_per_match": 0.0,
+                "meetings": []},
+            "home_team_history": [],
+            "away_team_history": [],
+            "boxscore": None,
+            "model_assessments": []}
+        response = self.client.get(
+            "/matches/100/details?match_period=second_half")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json()["analysis_period"],
+            "second_half")
+        self.assertEqual(
+            mock_get_details.call_args.kwargs["match_period"],
+            FootballMatchPeriod.SECOND_HALF)
 
 
 class TestDailyMatchesRouter(unittest.TestCase):
