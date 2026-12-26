@@ -779,6 +779,12 @@ export interface MatchBasicStats {
   away_red_cards: number | null;
 }
 
+export type FootballMatchPeriod =
+  | "full"
+  | "first_half"
+  | "second_half"
+  | "extra_time";
+
 export interface FootballMatchStatsByPeriod {
   full: MatchBasicStats | null;
   first_half: MatchBasicStats | null;

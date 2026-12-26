@@ -13,8 +13,8 @@ import { MatchPrematchStatsSection } from "@/components/matches/MatchPrematchSta
 import { MatchOddsGroupedTables } from "@/components/MatchOddsGroupedTables";
 import { buildUstaloneMarketPredictions } from "@/components/matchOddsTableModel";
 import { MatchPredictionsTable } from "@/components/MatchPredictionsTable";
-import { MatchStatsPanel } from "@/components/MatchStatsPanel";
 import { PlayedBetterAssessmentPanel } from "@/components/matches/PlayedBetterAssessmentPanel";
+import { PlayedMatchStatsSection } from "@/components/matches/PlayedMatchStatsSection";
 import { ExpandableSection } from "@/components/ExpandableSection";
 import { StatusMessage } from "@/components/StatusMessage";
 import { usePreferences } from "@/components/preferences/PreferencesProvider";
@@ -198,8 +198,9 @@ function PlayedStatsTab({ match }: { match: MatchDetails }) {
   }
   return (
     <div className="space-y-6">
-      <MatchStatsPanel
+      <PlayedMatchStatsSection
         stats={match.stats}
+        statsByPeriod={match.stats_by_period}
         homeTeamName={match.home_team.name}
         awayTeamName={match.away_team.name}
       />
