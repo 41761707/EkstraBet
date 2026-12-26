@@ -4,9 +4,11 @@ import { ExpandableSection } from "@/components/ExpandableSection";
 import { MatchCard } from "@/components/MatchCard";
 import { StatusMessage } from "@/components/StatusMessage";
 import { ScopedPredictionStatsSection } from "@/components/stats/ScopedPredictionStatsSection";
+import { FootballTeamPeriodSelector } from "@/components/teams/FootballTeamPeriodSelector";
 import { HockeyTeamRosterSection } from "@/components/teams/HockeyTeamRosterSection";
 import { TeamSeasonChartsSection } from "@/components/teams/TeamSeasonChartsSection";
 import { TeamSportSeasonChartsSection } from "@/components/teams/TeamSportSeasonChartsSection";
+import { teamSeasonChartsEmptyCopy } from "@/components/teams/teamSeasonChartsPeriod";
 import { TeamSplitStatsTable } from "@/components/TeamSplitStatsTable";
 import {
   ApiError,
@@ -16,7 +18,12 @@ import {
 } from "@/lib/api";
 import { leaguePath } from "@/lib/leaguePaths";
 import {
+  buildTeamQuery,
+  parseFootballMatchPeriod,
+} from "@/lib/teamProfileParams";
+import {
   BASKETBALL_SPORT_ID,
+  FOOTBALL_SPORT_ID,
   HOCKEY_SPORT_ID,
   type HockeyTeamRoster,
 } from "@/types/api";
@@ -28,6 +35,7 @@ interface TeamPageProps {
     league_id?: string;
     opponent_id?: string;
     limit?: string;
+    match_period?: string;
   }>;
 }
 
@@ -62,26 +70,6 @@ function pickSeasonId(
   return seasons[0]?.season_id ?? null;
 }
 
-function buildTeamQuery(params: {
-  seasonId: number;
-  leagueId?: number;
-  opponentId?: number;
-  limit?: number;
-}): string {
-  const search = new URLSearchParams();
-  search.set("season_id", String(params.seasonId));
-  if (params.leagueId) {
-    search.set("league_id", String(params.leagueId));
-  }
-  if (params.opponentId) {
-    search.set("opponent_id", String(params.opponentId));
-  }
-  if (params.limit) {
-    search.set("limit", String(params.limit));
-  }
-  return search.toString();
-}
-
 export default async function TeamPage({
   params,
   searchParams,
@@ -92,6 +80,7 @@ export default async function TeamPage({
     league_id: leagueIdParam,
     opponent_id: opponentIdParam,
     limit: limitParam,
+    match_period: matchPeriodParam,
   } = await searchParams;
 
   const teamId = parsePositiveInt(teamIdParam);
@@ -102,6 +91,7 @@ export default async function TeamPage({
   const leagueId = parsePositiveInt(leagueIdParam);
   const opponentId = parsePositiveInt(opponentIdParam);
   const h2hLimit = parsePositiveInt(limitParam) ?? 5;
+  const matchPeriod = parseFootballMatchPeriod(matchPeriodParam);
 
   let selectedSeasonId = parsePositiveInt(seasonIdParam);
   let leagueSlug: string | null = null;
@@ -145,6 +135,7 @@ export default async function TeamPage({
       leagueId: leagueId ?? undefined,
       limit: opponentId ? h2hLimit : undefined,
       opponentId: opponentId ?? undefined,
+      matchPeriod,
     });
 
     const queryBase = {
@@ -152,6 +143,15 @@ export default async function TeamPage({
       leagueId: leagueId ?? profile.league_id ?? undefined,
     };
     const sportId = profile.team.sport_id;
+    const isFootballTeam = sportId === FOOTBALL_SPORT_ID;
+    const analysisPeriod = profile.analysis_period ?? matchPeriod;
+    const hasEmptyPeriodSample =
+      isFootballTeam &&
+      analysisPeriod !== "full" &&
+      profile.season_matches.length === 0;
+    const periodEmptyCopy = hasEmptyPeriodSample
+      ? teamSeasonChartsEmptyCopy(analysisPeriod)
+      : null;
     const isSportLeagueTeam =
       sportId === HOCKEY_SPORT_ID || sportId === BASKETBALL_SPORT_ID;
     const selectedSeasonYears =
@@ -208,6 +208,7 @@ export default async function TeamPage({
                     leagueId: leagueId ?? undefined,
                     opponentId: opponentId ?? undefined,
                     limit: opponentId ? h2hLimit : undefined,
+                    matchPeriod: isFootballTeam ? matchPeriod : undefined,
                   });
                   return (
                     <Link
@@ -234,13 +235,34 @@ export default async function TeamPage({
             />
           ) : null}
 
-          <ExpandableSection title="Statystyki sezonowe" defaultOpen>
-            <TeamSplitStatsTable
-              overall={profile.overall_stats}
-              home={profile.home_stats}
-              away={profile.away_stats}
-              variant={sportId === HOCKEY_SPORT_ID ? "hockey" : "football"}
+          {isFootballTeam ? (
+            <FootballTeamPeriodSelector
+              teamId={teamId}
+              selectedPeriod={analysisPeriod}
+              query={{
+                seasonId: selectedSeasonId,
+                leagueId: queryBase.leagueId,
+                opponentId: opponentId ?? undefined,
+                limit: opponentId ? h2hLimit : undefined,
+              }}
             />
+          ) : null}
+
+          <ExpandableSection title="Statystyki sezonowe" defaultOpen>
+            {periodEmptyCopy ? (
+              <StatusMessage
+                variant="empty"
+                title={periodEmptyCopy.title}
+                message={periodEmptyCopy.message}
+              />
+            ) : (
+              <TeamSplitStatsTable
+                overall={profile.overall_stats}
+                home={profile.home_stats}
+                away={profile.away_stats}
+                variant={sportId === HOCKEY_SPORT_ID ? "hockey" : "football"}
+              />
+            )}
           </ExpandableSection>
 
           {isSportLeagueTeam && queryBase.leagueId ? (
@@ -260,13 +282,14 @@ export default async function TeamPage({
             />
           ) : (
             <TeamSeasonChartsSection
-              key={`${teamId}-${selectedSeasonId}`}
+              key={`${teamId}-${selectedSeasonId}-${analysisPeriod}`}
               teamId={teamId}
               teamName={profile.team.name}
               seasonId={selectedSeasonId}
               leagueId={queryBase.leagueId}
               seasonMatches={profile.season_matches}
               recentMatches={profile.recent_matches}
+              analysisPeriod={analysisPeriod}
             />
           )}
 

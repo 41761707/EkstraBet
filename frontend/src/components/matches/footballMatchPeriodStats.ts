@@ -17,6 +17,13 @@ const PERIOD_LABELS: Record<FootballMatchPeriod, string> = {
   extra_time: "Dogrywka",
 };
 
+/** Polish label for a football analysis or post-match period. */
+export function footballMatchPeriodLabel(
+  period: FootballMatchPeriod,
+): string {
+  return PERIOD_LABELS[period];
+}
+
 /** True when at least one half or extra-time record can be shown. */
 export function hasFootballHalfPeriodStats(
   statsByPeriod: FootballMatchStatsByPeriod | null,

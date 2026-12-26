@@ -607,6 +607,7 @@ export interface TeamProfile {
   away_stats: TeamSplitStats;
   season_matches: TeamSeasonMatchPoint[];
   head_to_head: HeadToHeadSummary | null;
+  analysis_period?: FootballMatchPeriod;
 }
 
 /** Counting stats for one player in one sample of games. */

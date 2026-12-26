@@ -50,6 +50,7 @@ import type {
   EventFamilyEventsResponse,
   EventFamilyListResponse,
   FavoriteLeagueIdsResponse,
+  FootballMatchPeriod,
   LeagueDetails,
   LeagueCharacteristics,
   LeagueComparisonsResponse,
@@ -363,6 +364,7 @@ export async function getTeamProfile(
     leagueId?: number;
     limit?: number;
     opponentId?: number;
+    matchPeriod?: FootballMatchPeriod;
   },
 ): Promise<TeamProfile> {
   return fetchApi<TeamProfile>(`/teams/${teamId}/profile`, {
@@ -370,6 +372,10 @@ export async function getTeamProfile(
     league_id: options.leagueId,
     limit: options.limit,
     opponent_id: options.opponentId,
+    match_period:
+      options.matchPeriod && options.matchPeriod !== "full"
+        ? options.matchPeriod
+        : undefined,
   });
 }
 
