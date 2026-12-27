@@ -25,7 +25,7 @@ _FINGERPRINT_HEX = re.compile(r"^[0-9a-fA-F]{64}$")
 _MIN_LEG_ODDS = agent_config.SelectorConfig().min_leg_odds
 
 
-MAX_CANDIDATES = 200
+MAX_CANDIDATES = 2000
 _EDGE_POINTS = 100.0
 CANDIDATE_COLUMNS = (
     "match_id",
@@ -57,6 +57,7 @@ _NULLABLE_COLUMNS = ("league_id", "league_tier", "event_family")
 # Katalog kuponu przyjmuje tylko piłkę; inny sport odpada przy zapisie.
 # Predykat rezultatu jest ten sam: 1/X/2 nie wchodzi do puli.
 # Limit jest po filtrze rejestru, żeby niesettleable nie zjadł slotu.
+# Okno to reszta doby warszawskiej, nie 7 dni od teraz.
 _CANDIDATE_SQL = f"""
     WITH window_matches AS (
         SELECT
@@ -212,6 +213,20 @@ _READY_BET_SQL = f"""
         p.model_id,
         p.id
 """
+# Licznik dnia bierze pełną dobę, także mecze już rozpoczęte.
+# Brak wiersza odds wyłącza mecz; próg 1.50 tu nie obowiązuje.
+_DAY_MATCH_COUNT_SQL = """
+    SELECT COUNT(DISTINCT mk.id) AS match_count
+    FROM matches mk
+    WHERE mk.game_date >= %s
+        AND mk.game_date < %s
+        AND mk.sport_id = %s
+        AND EXISTS (
+            SELECT 1
+            FROM odds o
+            WHERE o.match_id = mk.id
+        )
+"""
 
 
 def ready_model_fingerprint(allow_unready: bool = False) -> str | None:
@@ -244,8 +259,7 @@ def ready_model_fingerprint(allow_unready: bool = False) -> str | None:
 
 def fetch_ready_bets(
         model_fingerprint: str,
-        now: datetime,
-        horizon_days: int = 7) -> pd.DataFrame:
+        now: datetime) -> pd.DataFrame:
     """Return settleable published ``bet`` rows for one digest.
 
     The window matches ``fetch_candidates``. A bet whose prediction
@@ -256,12 +270,12 @@ def fetch_ready_bets(
     verdict. ``now`` is the same clock as the baseline pool.
     """
     digest = _require_fingerprint(model_fingerprint)
-    horizon_end = _horizon_end(now, horizon_days)
+    window_end = _next_warsaw_midnight(now)
     frame = _read_sql(
         _READY_BET_SQL,
         (
             now,
-            horizon_end,
+            window_end,
             FOOTBALL_SPORT_ID,
             *_FINISHED_RESULTS,
             "bet",
@@ -269,41 +283,68 @@ def fetch_ready_bets(
     return _to_candidates(frame, _READY_SQL_COLUMNS)
 
 
-def fetch_candidates(
-        now: datetime,
-        horizon_days: int = 7) -> pd.DataFrame:
+def fetch_candidates(now: datetime) -> pd.DataFrame:
     """Return settleable published prediction-odds pairs in the window.
 
     Kickoff is ``matches.game_date`` in the half-open interval
-    ``[now, now + horizon_days)``. The window is football only, and a
-    final result of 1, X or 2 is omitted, the same rule as the tipster
-    catalog. One bookmaker survives per match and event: the highest
-    price, then the lowest odds id. Probability is the published
-    percentage on the unit scale. Implied probability is ``1 / odds``
-    without removing the bookmaker margin. At most ``MAX_CANDIDATES``
-    rows are kept, earliest kickoff first. ``event_family`` is the
-    catalog family name, not its id.
+    ``[now, next Warsaw midnight)``. The window is football only, and
+    a final result of 1, X or 2 is omitted, the same rule as the
+    tipster catalog. One bookmaker survives per match and event: the
+    highest price, then the lowest odds id. Probability is the
+    published percentage on the unit scale. Implied probability is
+    ``1 / odds`` without removing the bookmaker margin. At most
+    ``MAX_CANDIDATES`` rows are kept, earliest kickoff first.
+    ``event_family`` is the catalog family name, not its id.
     """
-    horizon_end = _horizon_end(now, horizon_days)
+    window_end = _next_warsaw_midnight(now)
     frame = _read_sql(
         _CANDIDATE_SQL,
         (
             now,
-            horizon_end,
+            window_end,
             FOOTBALL_SPORT_ID,
             *_FINISHED_RESULTS))
     return _to_candidates(frame)
 
 
-def _horizon_end(now: datetime, horizon_days: int) -> datetime:
-    """Return the exclusive end of a positive day window."""
-    if not isinstance(now, datetime):
-        raise ValueError("now must be a datetime")
-    if isinstance(horizon_days, bool) or not isinstance(horizon_days, int):
-        raise ValueError("horizon_days must be a positive integer")
-    if horizon_days < 1:
-        raise ValueError("horizon_days must be a positive integer")
-    return now + timedelta(days=horizon_days)
+def count_day_matches_with_odds(
+        day_start: datetime,
+        day_end: datetime) -> int:
+    """Return football matches in ``[day_start, day_end)`` that have odds.
+
+    Started and finished matches still count. A match without an
+    ``odds`` row does not. The window is the calendar day, so a
+    kickoff earlier than the publication clock still belongs here.
+    """
+    _require_datetime(day_start, "day_start")
+    _require_datetime(day_end, "day_end")
+    frame = _read_sql(
+        _DAY_MATCH_COUNT_SQL,
+        (day_start, day_end, FOOTBALL_SPORT_ID))
+    if frame.empty:
+        return 0
+    value = frame.iloc[0]["match_count"]
+    if _is_missing(value):
+        return 0
+    return int(value)
+
+
+def _next_warsaw_midnight(now: datetime) -> datetime:
+    """Return the exclusive Warsaw midnight after ``now``.
+
+    ``now`` is Warsaw wall time. The day ends at the next calendar
+    midnight, not 24 hours later, so a DST change does not stretch
+    the candidate window into the following afternoon.
+    """
+    _require_datetime(now, "now")
+    next_day = now.date() + timedelta(days=1)
+    return datetime(next_day.year, next_day.month, next_day.day)
+
+
+def _require_datetime(value: datetime, name: str) -> None:
+    """Reject a clock value that cannot bound a SQL window."""
+    if not isinstance(value, datetime):
+        raise ValueError(f"{name} must be a datetime")
 
 
 def _read_sql(query: str, params: tuple[object, ...]) -> pd.DataFrame:
