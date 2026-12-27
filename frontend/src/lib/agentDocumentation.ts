@@ -81,7 +81,7 @@ export const SHARED_AGENT_SECTIONS: SharedAgentSection[] = [
       "Liczba kuponów jest ściśle uzależniona od liczby meczów danego dnia, co prezentuje poniższa tabela.",
     ],
     bullets: [
-      "Maksymalnie jednego dnia agent moze zagrać 5 kuponów",
+      "Maksymalnie jednego dnia agent może zagrać 5 kuponów.",
     ],
   },
   {
@@ -160,10 +160,10 @@ export const AGENT_DOCUMENTATION: AgentDocumentation[] = [
       { label: "Stawka", value: "1 jednostka (5 zł)" },
     ],
     playNotes: [
-      "Zawsze dwa gra zdarzenia, minimalne kursy 1,5 x 1,5 = 2,25 nie wystarczają",
+      "Zawsze gra dwa zdarzenia, minimalne kursy 1,50 × 1,50 = 2,25 nie wystarczają.",
     ],
     limitations: [
-      "Dwa zdarzenia jednego meczu nie mogą być grane prze tego agenta.",
+      "Dwa zdarzenia jednego meczu nie mogą być grane przez tego agenta.",
     ],
   },
 ];
