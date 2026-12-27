@@ -31,6 +31,9 @@ _SETS = (
     "backend.services.coupon_agent_service."
     "fetch_coupon_leg_sets_between")
 _CREATE = "backend.services.coupon_agent_service.create_coupon_for_user"
+_COUNT = (
+    "backend.services.coupon_agent_service."
+    "count_day_matches_with_odds")
 _NOW = "backend.services.coupon_agent_service._warsaw_now"
 _PUBLISH = "models.pipeline.core.cli.publish_daily"
 
@@ -323,6 +326,7 @@ def test_dry_run_does_not_insert_and_a_real_run_does() -> None:
     with patch(_FETCH, return_value=_frame()), \
             patch(_ACCOUNT, return_value=account), \
             patch(_SETS, return_value=[]), \
+            patch(_COUNT, return_value=8), \
             patch(_NOW, return_value=_AS_OF), \
             patch(_CREATE, return_value={"id": 41}) as create, \
             redirect_stdout(stdout):
