@@ -427,14 +427,15 @@ export function playerChartPoints(
   matches: PlayerMatchStatsResponse["matches"],
   statKey: PlayerStatKey,
   teamNameDisplay: TeamNameDisplayPreference,
-): { label: string; value: number }[] {
-  const points: { label: string; value: number }[] = [];
+): { id: string; label: string; value: number }[] {
+  const points: { id: string; label: string; value: number }[] = [];
   for (const match of matches) {
     if (statKey === "rating" && "rating" in match && match.rating == null) {
       continue;
     }
     const stored = getMatchStatValue(match, statKey);
     points.push({
+      id: String(match.match_id),
       label: buildChartLabel(match, teamNameDisplay),
       value: statKey === "rating" ? stored + RATING_BASELINE : stored,
     });

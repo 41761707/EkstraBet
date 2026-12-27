@@ -314,6 +314,7 @@ export function TeamSeasonChartsSection({
             playerName={teamName}
             thresholdLine={ouLine}
             points={chartMatches.map((match) => ({
+              id: String(match.match_id),
               label: buildChartLabel(match, teamNameDisplay),
               value: match.total_goals,
             }))}
@@ -322,6 +323,7 @@ export function TeamSeasonChartsSection({
             title="BTTS w meczach"
             teamName={teamName}
             points={chartMatches.map((match) => ({
+              id: String(match.match_id),
               label: buildChartLabel(match, teamNameDisplay),
               btts: match.btts,
             }))}

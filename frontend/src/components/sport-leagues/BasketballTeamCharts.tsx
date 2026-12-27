@@ -54,8 +54,9 @@ function toChartPoints(
   history: BasketballTeamHistoryPoint[],
   preference: TeamNameDisplayPreference,
   getValue: (point: BasketballTeamHistoryPoint) => number,
-): { label: string; value: number }[] {
+): { id: string; label: string; value: number }[] {
   return history.map((point) => ({
+    id: String(point.match_id),
     label: buildChartLabel(point, preference),
     value: getValue(point),
   }));

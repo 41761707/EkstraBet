@@ -13,6 +13,7 @@ import { formatPercent } from "@/lib/format";
 const MIN_BAR_PERCENT = 4;
 
 export interface VerticalStatChartPoint {
+  id: string;
   label: string;
   value: number;
 }
@@ -104,7 +105,7 @@ function VerticalStatBars({
       {points.map((point) => {
         const box = barBox(point.value, scale);
         return (
-          <div key={point.label} className={density.columnClass}>
+          <div key={point.id} className={density.columnClass}>
             <span className={density.valueClass}>{point.value}</span>
             <div
               className={[

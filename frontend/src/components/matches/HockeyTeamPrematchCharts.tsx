@@ -34,6 +34,7 @@ interface HockeyTeamPrematchChartsProps {
 }
 
 interface ChartPoint {
+  id: string;
   label: string;
   value: number;
 }
@@ -139,6 +140,7 @@ function HockeyGoalsCharts({
           playerName={teamName}
           thresholdLine={ouLine}
           points={chartMatches.map((match) => ({
+            id: String(match.match_id),
             label: labelFor(match),
             value: match.total_goals,
           }))}
@@ -216,6 +218,7 @@ export function HockeyTeamPrematchCharts({
       chartMatches
         .filter((match) => match.first_period_goals !== null)
         .map((match) => ({
+          id: String(match.match_id),
           label: buildChartLabel(match, teamNameDisplay),
           value: match.first_period_goals ?? 0,
         })),

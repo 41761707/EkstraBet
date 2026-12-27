@@ -29,6 +29,7 @@ export function TeamTripleStatCharts({
         playerName={teamName}
         thresholdLine={thresholdLines.team}
         points={chartMatches.map((match, index) => ({
+          id: String(match.match_id),
           label: labels[index],
           value: definition.teamValue(match),
         }))}
@@ -38,6 +39,7 @@ export function TeamTripleStatCharts({
         playerName={teamName}
         thresholdLine={thresholdLines.opponent}
         points={chartMatches.map((match, index) => ({
+          id: String(match.match_id),
           label: labels[index],
           value: definition.opponentValue(match),
         }))}
@@ -47,6 +49,7 @@ export function TeamTripleStatCharts({
         playerName="Razem"
         thresholdLine={thresholdLines.total}
         points={chartMatches.map((match, index) => ({
+          id: String(match.match_id),
           label: labels[index],
           value: definition.totalValue(match),
         }))}

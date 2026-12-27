@@ -188,6 +188,7 @@ export function MatchTeamPrematchPanel({
             playerName={teamName}
             thresholdLine={ouLine}
             points={chartMatches.map((match) => ({
+              id: String(match.match_id),
               label: buildChartLabel(match, teamNameDisplay),
               value: match.total_goals,
             }))}
@@ -196,6 +197,7 @@ export function MatchTeamPrematchPanel({
             title={matchPrematchChartTitle("BTTS w meczach", analysisPeriod)}
             teamName={teamName}
             points={chartMatches.map((match) => ({
+              id: String(match.match_id),
               label: buildChartLabel(match, teamNameDisplay),
               btts: match.btts,
             }))}

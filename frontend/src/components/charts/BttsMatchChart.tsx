@@ -15,6 +15,7 @@ import {
 import { formatPercent } from "@/lib/format";
 
 interface BttsMatchChartPoint {
+  id: string;
   label: string;
   btts: boolean;
 }
@@ -44,7 +45,7 @@ function BttsBars({
       {points.map((point) => {
         const isPositive = point.btts;
         return (
-          <div key={point.label} className={density.columnClass}>
+          <div key={point.id} className={density.columnClass}>
             <div
               className={`flex ${density.barHeightClass} ${density.barWidthClass} items-end rounded-md bg-chart-track`}
             >
