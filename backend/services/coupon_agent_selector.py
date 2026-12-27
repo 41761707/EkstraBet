@@ -78,10 +78,10 @@ def select_coupon(
 
     At most one leg per match and at most ``max_legs`` legs. A leg
     priced below ``min_leg_odds`` is ignored. The product of prices
-    cannot exceed ``max_combined_odds``. The coupon
-    score is the sum of leg scores minus ``leg_penalty`` for every
-    leg after the first. A mean of the same scores would always keep
-    a single leg.
+    on a finished slip must sit between ``min_combined_odds`` and
+    ``max_combined_odds``. The coupon score is the sum of leg scores
+    minus ``leg_penalty`` for every leg after the first. A mean of
+    the same scores would always keep a single leg.
     """
     pool = _prepare_pool(candidates, cfg)
     if not pool:
@@ -183,7 +183,7 @@ def _beam_search(
         if not found:
             break
         found.sort(key=_beam_rank)
-        best = _keep_best(best, found, cfg)
+        best = _keep_best(best, found, pool, cfg)
         beam = [combo for _score, combo in found[:width]]
     if best is None:
         return None
@@ -212,11 +212,17 @@ def _expand(
 def _keep_best(
         best: _Ranked | None,
         found: list[_Ranked],
+        pool: list[_ScoredLeg],
         cfg: SelectorConfig) -> _Ranked | None:
     """Keep the preferred coupon that already has enough legs."""
     chosen: _Ranked | None = None
     for item in found:
         if len(item[1]) < cfg.min_legs:
+            continue
+        # Dolny iloczyn dotyczy gotowego kuponu. Częściowa noga 1.50
+        # musi zostać w belce, żeby Double mógł dołożyć drugą.
+        product = _indexed_product(item[1], pool)
+        if not _complete_product_fits(product, cfg):
             continue
         chosen = item
         break
@@ -255,6 +261,13 @@ def _indexed_product(combo: _Combo, pool: list[_ScoredLeg]) -> float:
 def _product_fits(product: float, cfg: SelectorConfig) -> bool:
     """Return True when the product does not cross the hard odds ceiling."""
     return product <= cfg.max_combined_odds + _ODDS_TOLERANCE
+
+
+def _complete_product_fits(product: float, cfg: SelectorConfig) -> bool:
+    """Return True when a finished slip sits inside the odds band."""
+    if product + _ODDS_TOLERANCE < cfg.min_combined_odds:
+        return False
+    return _product_fits(product, cfg)
 
 
 def _to_selection(
