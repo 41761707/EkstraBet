@@ -741,13 +741,14 @@ def _add_coupon_agent_parser(
     """Register publish-coupon-agent. The database is process DB_*."""
     parser = subparsers.add_parser(
         "publish-coupon-agent",
-        help="Publish one daily coupon per configured system agent",
+        help="Publish today's coupons up to each agent's day limit",
         description=(
             "Reads the candidate pool and writes tipster coupons "
             "through get_db_connection() using DB_* of this process. "
             "There is no database-path argument and no file to import "
             "later. The command does not call HTTP and does not read "
-            "a JWT."))
+            "a JWT. Each configured agent may publish several coupons "
+            "for the current Warsaw day, up to that agent's limit."))
     group = parser.add_mutually_exclusive_group()
     group.add_argument(
         "--username",
@@ -765,7 +766,7 @@ def _add_coupon_agent_parser(
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Log legs and score per agent; do not insert a coupon")
+        help="Log legs and score per agent; do not insert coupons")
     parser.add_argument(
         "--as-of",
         type=_parse_coupon_as_of,

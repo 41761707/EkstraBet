@@ -546,21 +546,73 @@ python models/scripts/model_runner.py predict-betting-meta \
 `--as-of` jest naiwnym czasem ISO. Sama data oznacza północ.
 Komend `snapshot-odds` i `settle-betting-strategy` nie ma.
 
-Procedura publikacji kuponu agenta jest niżej, w sekcji
-[Agent kuponowy (EB-9)](#agent-kuponowy-eb-9).
+Procedura publikacji kuponów agentów jest niżej, w sekcji
+[Agenci kuponowi (EB-9, EB-52)](#agenci-kuponowi-eb-9-eb-52).
 
-## Agent kuponowy (EB-9)
+## Agenci kuponowi (EB-9, EB-52)
 
-Komenda `publish-coupon-agent` składa jeden kupon na dobę dla każdego
-konta z `backend/services/coupon_agent_config.py` (`AGENTS`). Seed to
-`agent-kuponowy`. Nie woła HTTP i nie czyta JWT, więc działa przy
-włączonym `AUTH`. Baza to `DB_*` tego procesu (`get_db_connection()`).
-Nie ma flagi środowiska, ścieżki bazy ani pliku do późniejszego importu.
+Komenda `publish-coupon-agent` publikuje kupony trzech kont z
+`backend/services/coupon_agent_config.py` (`AGENTS`). Nie woła HTTP
+i nie czyta JWT, więc działa przy włączonym `AUTH`. Baza to `DB_*`
+tego procesu (`get_db_connection()`). Nie ma flagi środowiska,
+ścieżki bazy ani pliku do późniejszego importu.
 
-Domyślnie komenda **zapisuje**. `--dry-run` loguje zdarzenia i score i nie
-robi INSERT. Kolejność jest zawsze ta sama: najpierw dry-run, potem
-zapis. Drugie uruchomienie w tej samej dobie kalendarzowej
-(`Europe/Warsaw`) kończy się `already_published`, bez drugiego kuponu.
+| Konto | Nogi | Noga min | Iloczyn | Mecze dnia, żeby w ogóle grać |
+|---|---|---|---|---|
+| `agent-kuponowy` | 1–4 | 1.50 | do 6.00 | 8 |
+| `agent-single` | dokładnie 1 | 2.30 | 2.30–6.00 | 4 |
+| `agent-double` | dokładnie 2 | 1.50 | 2.30–6.00 | 4 |
+
+Pula to dzisiejsza doba `Europe/Warsaw`: piłka, wystawiona predykcja
+plus kurs, mecz jeszcze nierozpoczęty. Okno kandydatów to
+`[now, następna północ Warszawy)`. Jutrzejszy mecz nie wchodzi.
+Mecz już rozpoczęty nie wchodzi do puli gry, nawet gdy wszedł do
+licznika dnia.
+
+Licznik dnia to liczba piłkarskich meczów doby z co najmniej jednym
+wierszem `odds`, także już rozpoczętych i zakończonych. Brak kursu
+wyłącza mecz z licznika. Liczba kuponów dnia zależy od tego licznika.
+Sufit to 5 kuponów na agenta na dobę.
+
+| Mecze dnia | `agent-kuponowy` | `agent-single` i `agent-double` |
+|---|---|---|
+| 0–3 | 0 | 0 |
+| 4–7 | 0 | 1 |
+| 8–19 | 1 | 1 |
+| 20–29 | 1 | 2 |
+| 30–39 | 1 | 3 |
+| 40–49 | 2 | 4 |
+| 50–59 | 2 | 5 |
+| 60–89 | 3 | 5 |
+| 90–119 | 4 | 5 |
+| 120+ | 5 | 5 |
+
+Jedno uruchomienie składa tyle kuponów, ile pozwala limit dnia, albo
+do pierwszego `no_bet`. To samo zdarzenie `(match_id, event_id)` nie
+wraca na drugi kupon tego agenta tego dnia. Ten sam mecz może wrócić
+z innym zdarzeniem. Różni agenci mogą zagrać to samo zdarzenie.
+Jedna noga na mecz zostaje wewnątrz jednego kuponu. Bet builder nie
+jest zaimplementowany.
+
+Domyślnie komenda **zapisuje**. `--dry-run` loguje zdarzenia i score
+i nie robi INSERT. W jednym dry-runie pętla i tak zdejmuje zdarzenia
+w pamięci, żeby pokazać cały komplet dnia. Kolejność jest zawsze ta
+sama: najpierw dry-run, potem zapis.
+
+Statusy:
+
+- `published` — w tym przebiegu zapisano co najmniej jeden nowy kupon.
+  Dry-run też zwraca `published`, bez insertu.
+- `already_published` — agent ma już dziś tyle kuponów, ile wynosi
+  limit, albo dobicie się nie udało, a kupon z wcześniejszego
+  przebiegu już jest.
+- `no_bet` — limit dnia wynosi 0 albo selektor nie złożył pierwszego
+  kuponu i agent nie ma dziś żadnego.
+- `missing_user` — brak konta albo wiersza `tipster_bankrolls`.
+
+Gdy agent ma już 1 z 2 dozwolonych kuponów, przebieg dobija drugi i
+kończy się `published`. Drugie uruchomienie po wyczerpaniu limitu
+kończy się `already_published`, bez dopisania kuponu.
 
 Kod 0: każdy agent ma `published`, `already_published` albo `no_bet`.
 Kod 1: błąd I/O albo `missing_user`. Przy `--all` (albo bez
@@ -573,7 +625,22 @@ wiersza `tipster_bankrolls` to `missing_user` i kod 1, zero kuponów.
 Pula bez gotowego artefaktu EB-18 zostaje przy własnym selektorze.
 `--allow-unready` zwęża pulę do zapisanych `bet` także wtedy, gdy
 raport nie przechodzi bramki. Agent nie importuje predyktora i nie
-ładuje `model.joblib`.
+ładuje `model.joblib`. Agent gra wyłącznie wystawioną predykcję
+komputera. Jeśli model nie wytypował zdarzenia, agent go nie bierze.
+
+### Konta systemowe
+
+Konta zakłada się ręcznie na każdej bazie: lokal, test, produkcja.
+Migracje nie niosą wierszy. Sync nie kopiuje `users` ani
+`tipster_bankrolls`. Sam deploy obrazu nie utworzy `agent-single`
+ani `agent-double`.
+
+Każde konto ma `is_system=1`, `is_admin=0`, `is_active=1`,
+`first_login=0` i `display_name` równe nazwie konta. Bankroll:
+`currency='PLN'`, `initial_capital=1000.00`, `unit_size=5.00`,
+jak `agent-kuponowy`. Hash bcrypt wstawia właściciel przy seedzie.
+Konta nie służą do logowania człowieka. Hasła nie wpisuje się do
+gita. Brak konta albo bankrolla daje `missing_user`.
 
 ### Lokal i baza testowa
 
@@ -583,13 +650,15 @@ raport nie przechodzi bramki. Agent nie importuje predyktora i nie
 python models/scripts/model_runner.py publish-coupon-agent --dry-run
 python models/scripts/model_runner.py publish-coupon-agent --dry-run --allow-unready
 python models/scripts/model_runner.py publish-coupon-agent
+python models/scripts/model_runner.py publish-coupon-agent --username agent-single --dry-run
+python models/scripts/model_runner.py publish-coupon-agent --username agent-double --dry-run
 ```
 
 ### Produkcja
 
 Ta sama komenda, na VPS, w katalogu repozytorium, w kontenerze `api`
 z [compose.production.yml](../compose.production.yml). Obraz musi być
-zbudowany z kodu EB-9. Port `3306` zostaje zamknięty. Kontener jest
+zbudowany z kodu EB-52. Port `3306` zostaje zamknięty. Kontener jest
 read-only: proces czyta kod z obrazu i pisze SQL do usługi `mysql`
 (`DB_HOST=mysql`, `TZ=Europe/Warsaw`). Log idzie na stdout. Konto SQL
 to użytkownik z `/etc/ekstrabet/api.env`, ten sam co API. Drugiego
@@ -608,23 +677,27 @@ docker compose -f compose.production.yml exec -T api \
 
 Zanim padnie zapis bez `--dry-run`:
 
-1. Obraz `api` na VPS jest zbudowany z kodu EB-9. Sam plik na laptopie
+1. Obraz `api` na VPS jest zbudowany z kodu EB-52. Sam plik na laptopie
    nie wystarcza.
-2. Na tej samej bazie jest user z `AGENTS` (`agent-kuponowy`,
-   `is_system=1`) i wiersz `tipster_bankrolls`. Sync go nie dowiezie.
-   Brak konta daje `missing_user`, kod 1 i zero kuponów. Konto zakłada
-   się raz, na tej bazie, tą samą ścieżką co inne konta systemowe EB-11.
+2. Na tej samej bazie są trzy konta z `AGENTS` (`agent-kuponowy`,
+   `agent-single`, `agent-double`, każde `is_system=1`) i wiersze
+   `tipster_bankrolls`. Sync ich nie dowiezie. Brak konta daje
+   `missing_user`, kod 1 i zero kuponów tego konta. Konta zakłada
+   się raz, ręcznie, na tej bazie.
 3. Na produkcji są przyszłe `final_predictions` i `odds`. Pusta pula
-   daje `no_bet`, kod 0, bez insertu. To stan danych. Predykcji nie
-   dociągamy z laptopa. Najpierw własny przebieg modeli na VPS, potem
-   ponowny dry-run.
-4. Dry-run: w logu zdarzenia i score, w bazie bez zmian.
+   albo za mało meczów dnia daje `no_bet`, kod 0, bez insertu. To
+   stan danych. Predykcji nie dociągamy z laptopa. Najpierw własny
+   przebieg modeli na VPS, potem ponowny dry-run.
+4. Dry-run: w logu nazwy kont, zdarzenia, liczba nóg, iloczyn i score,
+   w bazie bez zmian.
 5. Uruchomienie bez `--dry-run`.
-6. Kontrola `https://<produkcja>/profile/agent-kuponowy`. Pusty stan
+6. Kontrola `https://<produkcja>/profile/agent-kuponowy`,
+   `/profile/agent-single` i `/profile/agent-double`. Pusty stan
    to „Historia pojawi się po kuponach tego konta systemowego.”
    Ranking `/typers` liczy kupon dopiero po rozliczeniu.
 7. Powtórka tego samego dnia (strefa kontenera to `Europe/Warsaw`)
-   daje `already_published`, bez drugiego kuponu.
+   po wyczerpaniu limitu daje `already_published`, bez dopisania
+   kuponu.
 
 ### Synchronizacja na produkcję
 
@@ -636,8 +709,10 @@ Skrypt `scripts/sync/sync_local_to_prod.py` pomija `users`, `tipster_bankrolls`,
 `tipster_coupons`, `tipster_coupon_legs` i `tipster_coupon_leg_events`.
 Kupony kont systemowych wgrywa
 `scripts/sync/sync_local_coupons_to_prod.py`: po nazwie konta, bez
-kopiowania `id` kuponu. `agent-kuponowy` i jego bankroll muszą już być
-na produkcji. Kierunek jest jeden: lokal do produkcji.
+kopiowania `id` kuponu. `--username agent-single` i
+`--username agent-double` działają tak samo jak `agent-kuponowy`.
+Trzy konta i ich bankrolle muszą już być na produkcji. Kierunek jest
+jeden: lokal do produkcji.
 
 ## Zasady importów
 
