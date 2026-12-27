@@ -15,8 +15,8 @@ export const PRIVACY_NOTICE_SECTIONS: readonly PrivacyNoticeSection[] = [
     id: "administrator",
     title: "Administrator",
     paragraphs: [
-      "Administratorem danych strony EkstraBet jest Radikey, " +
-      "Kontakt: https://41761707.github.io/",
+      "Administratorem danych strony EkstraBet jest osoba posługująca się pseudonimem Radikey, " +
+      "Miejsce do kontaktu: https://x.com/Radikey2115",
     ],
   },
   {
@@ -24,14 +24,13 @@ export const PRIVACY_NOTICE_SECTIONS: readonly PrivacyNoticeSection[] = [
     title: "Jakie dane są przetwarzane",
     paragraphs: [
       "Konto: login, hash hasła, nazwa wyświetlana, publiczny identyfikator, " +
-        "flagi konta oraz daty utworzenia i zmiany. Aplikacja nie zbiera " +
-        "adresu e-mail ani numeru telefonu.",
+        "daty utworzenia i ostatniej modyfikacji. Aplikacja nie zbiera " +
+        "żadnych danych typu adres-email, numer telefonu, miejsce zamieszkania, daty urodzenia.",
       "Preferencje konta: motyw, sposób wyświetlania nazw drużyn i ulubione ligi.",
-      "Aktywność w typerach: kupony i ich nogi, typy w Typerze LM, wybory " +
-        "długoterminowe oraz zapis zmian tych typów.",
+      "Aktywność w typerach: kupony i ich zdarzenia, typy w specjalnych grach nazywanych typerami",
       "Cookie sesji ekstrabet_token, potrzebne do utrzymania logowania.",
       "Adres IP i logi serwera przy korzystaniu z aplikacji.",
-      "Treść wiadomości wysyłanych na czacie.",
+      "Treść wiadomości wysyłanych na czacie z czatbotem.",
       "Kopie danych konta znajdują się też w backupie bazy.",
     ],
   },
@@ -39,11 +38,9 @@ export const PRIVACY_NOTICE_SECTIONS: readonly PrivacyNoticeSection[] = [
     id: "cele",
     title: "Cele przetwarzania",
     paragraphs: [
-      "Dane służą do logowania, działania zaproszonego konta, rankingu " +
-        "typerów i konkursu Typer LM, obsługi czatu oraz bezpieczeństwa serwisu.",
-      "Podstawą jest udział w zamkniętym projekcie na zaproszenie oraz " +
-        "uzasadniony interes w utrzymaniu bezpieczeństwa logowania i logów. " +
-        "Danych nie używamy do marketingu.",
+      "Dane służą do poprawnej obsługi konta użytkownika oraz do tworzenia rankingów " +
+        "typerów i konkursów typerskich. Dodatkowo informacje o historii czatu są niezbędne do tworzenia kontekstowych odpowiedzi agenta.",
+      "Podstawą jest udział w zamkniętym projekcie (invite-only). Danych nie używamy do marketingu, ani nie udostepniamy żadnym niepowołwanym osobom trzecim.",
     ],
   },
   {
@@ -52,52 +49,46 @@ export const PRIVACY_NOTICE_SECTIONS: readonly PrivacyNoticeSection[] = [
     paragraphs: [
       "Konta i dane aplikacji są w bazie MySQL na serwerze VPS. Hasło jest " +
         "zapisane wyłącznie jako hash.",
-      "Cookie sesji jest ustawiane tylko dla hosta aplikacji, bez atrybutu Domain.",
+      "Cookie sesji jest ustawiane tylko dla hosta aplikacji.",
       "Backup bazy jest szyfrowany. Retencja: 7 kopii dziennych, 4 tygodniowe " +
         "i 6 miesięcznych.",
-      "Logi kontenerów mają rotację Compose. Logi serwera WWW mogą zawierać " +
-        "adres IP i są trzymane przez operatora hosta.",
+      "Logi serwera WWW zawierają adres IP i są trzymane przez operatora hosta.",
     ],
   },
   {
     id: "odbiorcy",
     title: "Odbiorcy danych",
     paragraphs: [
-      "Dane mogą trafić do hostingu VPS oraz do Cloudflare, jeśli DNS albo " +
-        "proxy tej usługi jest włączone.",
-      "Przy korzystaniu z czatu treść wiadomości jest wysyłana do OpenRouter.",
-      "Danych nie sprzedajemy.",
+      "Podmiot hostujący VPS: cookie sesji, " +
+        "treść czatu, logi z adresem IP oraz baza MySQL z lokalnym backupem.",
+      "Cloudflare: adres IP, cookie sesji oraz treść żądań i odpowiedzi HTTPS, " +
+        "w tym logowanie i wiadomości wysyłane na czacie.",
+      "OpenRouter: treść wiadomości,  dane sportowe " +
+        "pobrane przez asystenta EkstraBet."
     ],
   },
   {
     id: "czas",
     title: "Jak długo dane są przechowywane",
     paragraphs: [
-      "Konto jest trzymane do usunięcia albo dezaktywacji na prośbę użytkownika.",
+      "Konto jest utrzymywane w serwisie aż do usunięcia albo dezaktywacji na prośbę użytkownika.",
       "Sesja logowania trwa do 24 godzin.",
-      "Backup jest przechowywany według retencji: 7 dni, 4 tygodnie i 6 miesięcy.",
-      "Czat nie jest archiwizowany w bazie EkstraBet. Dalsze przechowywanie " +
-        "treści zależy od OpenRouter.",
     ],
   },
   {
     id: "prawa",
     title: "Prawa użytkownika",
     paragraphs: [
-      "Przysługuje prawo dostępu, sprostowania, usunięcia, ograniczenia " +
-        "przetwarzania i sprzeciwu, a także skarga do Prezesa UODO.",
-      "Żądania realizujemy po kontakcie z administratorem. Usunięcie konta " +
-        "wykonuje administrator ręcznie. Dezaktywacja w panelu nie kasuje " +
-        "wiersza konta.",
+      "Użytkownikowi przysługuje prawo dostępu do konta, oraz jego usunięcia bądź tymczasowego zawieszenia.",
+      "Żądania realizujemy po kontakcie z administratorem. (patrz: Administrator)"
     ],
   },
   {
     id: "dobrowolnosc",
     title: "Dobrowolność podania danych",
     paragraphs: [
-      "Konto powstaje tylko z zaproszenia. Podanie danych konta jest " +
-        "dobrowolne, ale bez konta nie ma dostępu do aplikacji poza tą " +
-        "stroną i logowaniem.",
+      "Konto powstaje tylko na podstawie otrzymanego zaproszenia. Podanie danych konta jest w pełni " +
+        "dobrowolne"
     ],
   },
 ];

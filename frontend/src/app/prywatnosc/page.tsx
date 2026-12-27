@@ -21,6 +21,32 @@ function formatNoticeDate(isoDate: string): string {
   });
 }
 
+function splitNoticeLabel(
+  text: string,
+): { label: string; body: string } | null {
+  const match = text.match(/^([^:]{1,32}):\s+(.+)$/);
+  if (!match || match[1].includes(".")) {
+    return null;
+  }
+  return { label: `${match[1]}:`, body: match[2] };
+}
+
+function NoticeParagraph({ text }: { text: string }) {
+  const labeled = splitNoticeLabel(text);
+  return (
+    <p className="border-l-2 border-accent pl-3 text-sm leading-relaxed text-text sm:text-base">
+      {labeled ? (
+        <>
+          <span className="font-semibold text-accent-text">{labeled.label}</span>{" "}
+          {labeled.body}
+        </>
+      ) : (
+        text
+      )}
+    </p>
+  );
+}
+
 export default function PrivacyNoticePage() {
   return (
     <div className="space-y-6">
@@ -41,12 +67,7 @@ export default function PrivacyNoticePage() {
           </h2>
           <div className="mt-6 space-y-3">
             {section.paragraphs.map((paragraph) => (
-              <p
-                key={paragraph}
-                className="text-sm leading-relaxed text-muted sm:text-base"
-              >
-                {paragraph}
-              </p>
+              <NoticeParagraph key={paragraph} text={paragraph} />
             ))}
           </div>
         </section>
