@@ -160,7 +160,8 @@ def _publish_agent(
     user_id = int(account["user_id"])
     existing = fetch_coupon_leg_sets_between(
         user_id, day_start, day_end)
-    if len(existing) >= agent_config.MAX_COUPONS_PER_DAY:
+    # SZP-503 weźmie limit z daily_coupon_limit. Do tego czasu jeden kupon.
+    if len(existing) >= 1:
         return _finish(
             spec.username, _STATUS_ALREADY, 0, _REASON_DAY, dry_run)
     candidates = pool.load()

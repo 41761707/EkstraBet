@@ -328,12 +328,16 @@ def test_dry_run_does_not_insert_and_a_real_run_does() -> None:
             redirect_stdout(stdout):
         dry_code = main([
             "publish-coupon-agent",
+            "--username",
+            "agent-kuponowy",
             "--dry-run",
             "--as-of",
             "2026-10-25T12:00:00"])
         assert create.call_count == 0
         write_code = main([
             "publish-coupon-agent",
+            "--username",
+            "agent-kuponowy",
             "--as-of",
             "2026-10-25T12:00:00"])
     assert dry_code == 0
@@ -342,6 +346,8 @@ def test_dry_run_does_not_insert_and_a_real_run_does() -> None:
     # Dwa JSON-y lecą jeden po drugim. Pierwszy jest dry-run.
     first, second = _json_documents(stdout.getvalue())
     assert first["ok"] is True
+    assert len(first["result"]["reports"]) == 1
     assert first["result"]["reports"][0]["coupon_id"] is None
     assert first["result"]["reports"][0]["status"] == "published"
+    assert len(second["result"]["reports"]) == 1
     assert second["result"]["reports"][0]["coupon_id"] == 41
