@@ -1,15 +1,18 @@
-"""Publish one daily coupon per configured system agent."""
+"""Publish daily coupons up to each agent's day limit."""
 
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from dataclasses import field
 from datetime import datetime
 from datetime import timedelta
 from zoneinfo import ZoneInfo
 
 import pandas as pd
 
+from backend.repositories.coupon_agent_repository import (
+    count_day_matches_with_odds)
 from backend.repositories.coupon_agent_repository import fetch_candidates
 from backend.repositories.coupon_agent_repository import fetch_ready_bets
 from backend.repositories.coupon_agent_repository import (
@@ -33,8 +36,10 @@ _STATUS_PUBLISHED = "published"
 _STATUS_ALREADY = "already_published"
 _STATUS_NO_BET = "no_bet"
 _STATUS_MISSING = "missing_user"
-_REASON_DAY = "Coupon already published for this calendar day"
-_REASON_SAME_LEGS = "Coupon with the same legs already exists today"
+_REASON_LIMIT = "Daily coupon limit already reached"
+_REASON_UNFILLED = (
+    "Daily coupon limit was not filled because no legal coupon remains")
+_EventKey = tuple[int, int]
 
 
 class CouponAgentServiceError(Exception):
@@ -50,6 +55,8 @@ class PublishReport:
     coupon_id: int | None
     candidate_count: int
     skipped_reason: str | None
+    # Pusta lista zostawia stare konstruktory raportu w testach CLI.
+    coupon_ids: list[int] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -80,7 +87,7 @@ def publish_daily(
         username: str | None = None,
         dry_run: bool = False,
         allow_unready: bool = False) -> PublishBatchReport:
-    """Publish one coupon per configured agent for the Warsaw day.
+    """Publish each agent's coupons up to the Warsaw-day limit.
 
     ``username`` None publishes every entry in ``AGENTS``. A name
     publishes that agent and raises ``CouponAgentServiceError`` when
@@ -104,10 +111,11 @@ def publish_daily(
     specs = _specs_for(username)
     pool = _CandidatePool(now, allow_unready)
     day_start, day_end = _calendar_day_bounds(now)
+    match_count = count_day_matches_with_odds(day_start, day_end)
     strict = username is not None
     reports = [
         _publish_agent(
-            spec, pool, day_start, day_end, dry_run, strict)
+            spec, pool, day_start, day_end, match_count, dry_run, strict)
         for spec in specs]
     return PublishBatchReport(reports=reports)
 
@@ -150,9 +158,10 @@ def _publish_agent(
         pool: _CandidatePool,
         day_start: datetime,
         day_end: datetime,
+        match_count: int,
         dry_run: bool,
         strict: bool) -> PublishReport:
-    """Place one agent's coupon or return the reason it was skipped."""
+    """Place one agent's coupons or return the reason they were skipped."""
     # INNER JOIN: brak usera i brak bankrolla dają ten sam wynik.
     account = get_by_username(spec.username)
     if account is None:
@@ -160,32 +169,82 @@ def _publish_agent(
     user_id = int(account["user_id"])
     existing = fetch_coupon_leg_sets_between(
         user_id, day_start, day_end)
-    if len(existing) >= agent_config.MAX_COUPONS_PER_DAY:
+    limit = agent_config.daily_coupon_limit(
+        match_count, spec.limit_kind)
+    # min_matches jest dodatkowym progiem, gdy rozjedzie się z limit_kind.
+    if match_count < spec.min_matches or limit == 0:
         return _finish(
-            spec.username, _STATUS_ALREADY, 0, _REASON_DAY, dry_run)
-    candidates = pool.load()
-    cfg = _selector_config(spec)
-    selection = select_coupon(candidates, cfg)
-    count = len(candidates)
-    _log_selection(spec.username, selection, dry_run)
-    if selection.reason != _STATUS_PUBLISHED:
-        return _finish(spec.username, _STATUS_NO_BET, count, None, dry_run)
-    if _leg_set(selection) in existing:
+            spec.username, _STATUS_NO_BET, 0, None, dry_run)
+    if len(existing) >= limit:
         return _finish(
-            spec.username, _STATUS_ALREADY, count, _REASON_SAME_LEGS,
-            dry_run)
-    if dry_run:
-        return _finish(
-            spec.username, _STATUS_PUBLISHED, count, None, dry_run)
-    document = create_coupon_for_user(
-        user_id, _coupon_request(selection, cfg))
-    return _finish(
+            spec.username, _STATUS_ALREADY, 0, _REASON_LIMIT, dry_run)
+    shared = pool.load()
+    remaining = _without_used_events(shared, _used_events(existing))
+    coupon_ids, published_now = _fill_coupons(
+        spec, user_id, remaining, len(existing), limit, dry_run)
+    return _loop_report(
         spec.username,
-        _STATUS_PUBLISHED,
-        count,
-        None,
-        dry_run,
-        coupon_id=int(document["id"]))
+        coupon_ids,
+        published_now,
+        len(existing),
+        len(shared),
+        dry_run)
+
+
+def _fill_coupons(
+        spec: agent_config.AgentSpec,
+        user_id: int,
+        remaining: list[AgentCandidate],
+        existing_count: int,
+        limit: int,
+        dry_run: bool) -> tuple[list[int], int]:
+    """Select and store coupons until the day limit or a no-bet."""
+    cfg = _selector_config(spec)
+    coupon_ids: list[int] = []
+    published_now = 0
+    while existing_count + published_now < limit:
+        selection = select_coupon(remaining, cfg)
+        _log_selection(spec.username, selection, dry_run)
+        if selection.reason != _STATUS_PUBLISHED:
+            break
+        remaining = _without_used_events(
+            remaining, _leg_set(selection))
+        published_now += 1
+        if dry_run:
+            continue
+        document = create_coupon_for_user(
+            user_id, _coupon_request(selection, cfg))
+        coupon_ids.append(int(document["id"]))
+    return coupon_ids, published_now
+
+
+def _loop_report(
+        username: str,
+        coupon_ids: list[int],
+        published_now: int,
+        existing_count: int,
+        candidate_count: int,
+        dry_run: bool) -> PublishReport:
+    """Turn this run's saved ids into the agent status."""
+    if published_now > 0:
+        last_id = coupon_ids[-1] if coupon_ids else None
+        return _finish(
+            username,
+            _STATUS_PUBLISHED,
+            candidate_count,
+            None,
+            dry_run,
+            coupon_id=last_id,
+            coupon_ids=coupon_ids)
+    if existing_count == 0:
+        return _finish(
+            username, _STATUS_NO_BET, candidate_count, None, dry_run)
+    return _finish(
+        username,
+        _STATUS_ALREADY,
+        candidate_count,
+        _REASON_UNFILLED,
+        dry_run)
 
 
 def _selector_config(
@@ -214,20 +273,24 @@ def _finish(
         candidate_count: int,
         skipped_reason: str | None,
         dry_run: bool,
-        coupon_id: int | None = None) -> PublishReport:
+        coupon_id: int | None = None,
+        coupon_ids: list[int] | None = None) -> PublishReport:
     """Log one agent outcome and return it."""
+    saved_ids = [] if coupon_ids is None else list(coupon_ids)
     report = PublishReport(
         username=username,
         status=status,
         coupon_id=coupon_id,
         candidate_count=candidate_count,
-        skipped_reason=skipped_reason)
+        skipped_reason=skipped_reason,
+        coupon_ids=saved_ids)
     logger.info(
         "coupon agent username=%s status=%s coupon_id=%s "
-        "candidate_count=%s dry_run=%s",
+        "coupon_ids=%s candidate_count=%s dry_run=%s",
         report.username,
         report.status,
         report.coupon_id,
+        report.coupon_ids,
         report.candidate_count,
         dry_run)
     return report
@@ -259,10 +322,31 @@ def _coupon_request(
 
 
 def _leg_set(
-        selection: CouponSelection) -> frozenset[tuple[int, int]]:
-    """Return the slip identity used by the same-day duplicate lock."""
+        selection: CouponSelection) -> frozenset[_EventKey]:
+    """Return the ``(match_id, event_id)`` pairs on one slip."""
     return frozenset(
         (leg.match_id, leg.event_id) for leg in selection.legs)
+
+
+def _used_events(
+        existing: list[frozenset[tuple[int, int]]]) -> set[_EventKey]:
+    """Collect every event this agent already placed today."""
+    used: set[_EventKey] = set()
+    for legs in existing:
+        used.update(legs)
+    return used
+
+
+def _without_used_events(
+        candidates: list[AgentCandidate],
+        used: set[_EventKey] | frozenset[_EventKey]) -> list[AgentCandidate]:
+    """Drop pairs this agent already used, keeping the shared order."""
+    if not used:
+        return list(candidates)
+    return [
+        candidate
+        for candidate in candidates
+        if (candidate.match_id, candidate.event_id) not in used]
 
 
 def _log_selection(

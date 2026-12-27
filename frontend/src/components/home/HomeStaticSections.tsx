@@ -71,6 +71,23 @@ const faqItems: { question: string; answer: ReactNode }[] = [
     ),
   },
   {
+    question: "Jak działają agenci kuponowi?",
+    answer: (
+      <>
+        Trzy konta systemowe składają kupony z wystawionych predykcji
+        piłkarskich: Agent AKO, Agent Single i Agent Double. Progi kursu,
+        liczba zdarzeń, dobór typów i bankroll są opisane na stronie{" "}
+        <Link
+          href="/o-agentach"
+          className="text-accent-text transition hover:text-accent-text-hover"
+        >
+          O agentach
+        </Link>
+        . Wyniki kuponów są w rankingu typerów i na profilach kont.
+      </>
+    ),
+  },
+  {
     question: "Ile lig i dyscyplin sportowych obsługuje system?",
     answer:
       "Obecnie Ekstrabet obsługuje ponad 30 lig piłkarskich z całego świata oraz największą hokejową ligę świata (NHL). Pełna lista obsługiwanych lig znajduje się w sekcji „Lista obsługiwanych lig” na stronie głównej. W planach mamy dodanie koszykówki oraz esportu.",

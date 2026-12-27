@@ -65,7 +65,7 @@ Pozostałe identyfikatory pobieraj z bazy przy pomocy MCP.
 Trasy UI (App Router): `/` ligi, `/leagues/[leagueId]`, `/teams/[teamId]`,
 `/matches/[matchId]`, `/bets`, `/stats`, `/players`, `/predictions/simulate`,
 `/typers`, `/moje-zaklady`, `/typer-lm`, `/profile`, `/chat`, `/admin`,
-`/o-modelach`, `/nhl/predictions`, `/prywatnosc`, `/login`, `/first-login`.
+`/o-modelach`, `/o-agentach`, `/nhl/predictions`, `/prywatnosc`, `/login`, `/first-login`.
 
 ## Kursy i wyniki — raz na dobę
 
@@ -102,6 +102,8 @@ Wspólne, niezależnie od języka:
 - Komentarze (`#`, `//`): **polski**, i tylko wtedy, gdy tłumaczą dlaczego.
 - Teksty na ekranie: **polski**, krótko, tak jak sąsiednie ekrany. Nie
   wymyślaj marketingowego tonu. Właściciel i tak wygładza sformułowania.
+- Na ekranie po polsku pozycja kuponu to **zdarzenie**. Słowa „noga”
+  w tym znaczeniu nie używamy. W kodzie zostaje angielskie `leg`.
 - Funkcja do 100 linii. Jedna odpowiedzialność. Wczesny return zamiast
   piramidy `if`.
 - Nie dodawaj biblioteki, warstwy cache (React Query, Redux) ani abstrakcji,
@@ -176,3 +178,5 @@ Miejsce na kolejne fakty operacyjne. Dopisuj datę i jedno zdanie.
 2026-12-16: w `scrapper_code` (repozytorium scrapperów) nie piszemy testów — ani jednostkowych, ani pod unittest. Ta sekcja „Testy” dotyczy `backend/`, `api/` i `models/`.
 
 2026-12-26: zbędny test wypada. Nie piszemy testu wyświetlania, copy ani czatu na zapas; logikę rankingu i wyliczeń ze statystyk zostawiamy.
+
+2026-12-27: w polskich tekstach UI pozycja kuponu to zdarzenie, nie noga.

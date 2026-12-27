@@ -471,13 +471,16 @@ Kupony kont systemowych (`users.is_system = 1`) przenosi osobny skrypt
 Dopasowanie jest po nazwie użytkownika, dniu `created_at` i zestawie
 mecz + zdarzenia. Nowy kupon dostaje `id` z autoincrement produkcji.
 Znany kupon dostaje aktualizację stawki i rozliczenia. Bankroll się nie
-kopiuje — konto systemowe i jego bankroll muszą już być na produkcji.
+kopiuje. Konta `agent-kuponowy`, `agent-single` i `agent-double` oraz
+ich bankrolle muszą już być na produkcji. Sync ich nie zakłada.
 Ludzkie kupony skrypt pomija.
 
 ```bash
 python scripts/sync/sync_local_coupons_to_prod.py
 python scripts/sync/sync_local_coupons_to_prod.py --apply
 python scripts/sync/sync_local_coupons_to_prod.py --apply --username agent-kuponowy
+python scripts/sync/sync_local_coupons_to_prod.py --apply --username agent-single
+python scripts/sync/sync_local_coupons_to_prod.py --apply --username agent-double
 ```
 
 Konfiguracja: skopiuj [deploy/sync.env.example](../deploy/sync.env.example)

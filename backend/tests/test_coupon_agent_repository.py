@@ -16,6 +16,7 @@ from backend.repositories import coupon_agent_repository as repository
 from backend.repositories.coupon_agent_repository import (
     CANDIDATE_COLUMNS,
     MAX_CANDIDATES,
+    count_day_matches_with_odds,
     fetch_candidates,
     fetch_ready_bets,
     ready_model_fingerprint)
@@ -23,6 +24,11 @@ from backend.services import coupon_agent_config as agent_config
 
 
 _NOW = datetime(2026, 10, 25, 12, 0)
+_NEXT_MIDNIGHT = datetime(2026, 10, 26, 0, 0)
+_DAY_START = datetime(2026, 10, 25, 0, 0)
+_DAY_END = datetime(2026, 10, 26, 0, 0)
+_DST_NOW = datetime(2026, 3, 29, 12, 0)
+_DST_NEXT_MIDNIGHT = datetime(2026, 3, 30, 0, 0)
 _WRITE_WORDS = (
     "INSERT",
     "UPDATE",
@@ -54,11 +60,13 @@ def _sql(query: str) -> str:
     return " ".join(query.split())
 
 
-def _window_params(days: int = 7) -> tuple[object, ...]:
+def _window_params(
+        now: datetime = _NOW,
+        window_end: datetime = _NEXT_MIDNIGHT) -> tuple[object, ...]:
     """Params of the candidate window, including the catalog result."""
     return (
-        _NOW,
-        _NOW + timedelta(days=days),
+        now,
+        window_end,
         repository.FOOTBALL_SPORT_ID,
         "1",
         "X",
@@ -70,7 +78,7 @@ class TestFetchCandidatesQuery(unittest.TestCase):
 
     def _capture(
             self,
-            horizon_days: int = 7) -> tuple[str, tuple[object, ...]]:
+            now: datetime = _NOW) -> tuple[str, tuple[object, ...]]:
         captured: dict[str, object] = {}
 
         def _read_sql(
@@ -81,18 +89,28 @@ class TestFetchCandidatesQuery(unittest.TestCase):
             return pd.DataFrame(columns=list(repository._SQL_COLUMNS))
 
         with patch.object(repository, "_read_sql", side_effect=_read_sql):
-            frame = fetch_candidates(_NOW, horizon_days=horizon_days)
+            frame = fetch_candidates(now)
         self.assertTrue(frame.empty)
         self.assertEqual(list(frame.columns), list(CANDIDATE_COLUMNS))
         return str(captured["query"]), tuple(captured["params"])
 
     def test_window_is_half_open_from_now(self) -> None:
-        query, params = self._capture(horizon_days=3)
+        query, params = self._capture()
         text = _sql(query)
         self.assertIn("mk.game_date >= %s", text)
         self.assertIn("mk.game_date < %s", text)
         self.assertNotIn("CAST(mk.game_date AS DATE)", text)
-        self.assertEqual(params, _window_params(days=3))
+        self.assertEqual(params, _window_params())
+        self.assertEqual(params[1], _NEXT_MIDNIGHT)
+        self.assertNotEqual(params[1], _NOW + timedelta(days=1))
+        self.assertNotEqual(params[1], _NOW + timedelta(days=7))
+
+    def test_window_ends_at_next_midnight_on_a_dst_day(self) -> None:
+        _query, params = self._capture(_DST_NOW)
+        self.assertEqual(
+            params,
+            _window_params(_DST_NOW, _DST_NEXT_MIDNIGHT))
+        self.assertNotEqual(params[1], _DST_NOW + timedelta(days=1))
 
     def test_joins_published_prediction_to_best_odds(self) -> None:
         query, _params = self._capture()
@@ -150,7 +168,7 @@ class TestFetchCandidatesQuery(unittest.TestCase):
         self.assertIs(mock_read.call_args.args[1], mock_conn)
         self.assertEqual(
             mock_read.call_args.kwargs["params"],
-            _window_params(days=7))
+            _window_params())
 
 
 class TestFetchCandidatesRows(unittest.TestCase):
@@ -258,9 +276,9 @@ class TestFetchCandidatesRows(unittest.TestCase):
         self.assertNotIn(
             MAX_CANDIDATES + 1, set(frame["match_id"].tolist()))
 
-    def test_rejects_a_non_positive_horizon(self) -> None:
+    def test_rejects_a_non_datetime_now(self) -> None:
         with self.assertRaises(ValueError):
-            fetch_candidates(_NOW, horizon_days=0)
+            fetch_candidates("2026-10-25")  # type: ignore[arg-type]
 
 
 _DIGEST = "ab" * 32
@@ -291,7 +309,7 @@ class TestReadyBetsQuery(unittest.TestCase):
             return pd.DataFrame(columns=columns)
 
         with patch.object(repository, "_read_sql", side_effect=_read_sql):
-            frame = fetch_ready_bets(_DIGEST, _NOW, horizon_days=3)
+            frame = fetch_ready_bets(_DIGEST, _NOW)
         self.assertTrue(frame.empty)
         self.assertEqual(list(frame.columns), list(CANDIDATE_COLUMNS))
         text = _sql(str(captured["query"]))
@@ -305,7 +323,7 @@ class TestReadyBetsQuery(unittest.TestCase):
         self.assertNotIn("ROW_NUMBER()", text)
         params = tuple(captured["params"])
         self.assertEqual(params[0], _NOW)
-        self.assertEqual(params[1], _NOW + timedelta(days=3))
+        self.assertEqual(params[1], _NEXT_MIDNIGHT)
         self.assertEqual(params[-2:], ("bet", _DIGEST))
         self.assertNotIn(_OTHER, params)
 
@@ -356,6 +374,56 @@ class TestReadyBetsQuery(unittest.TestCase):
 
         with patch.object(repository, "_read_sql", side_effect=_read_sql):
             return fetch_ready_bets(_DIGEST, _NOW)
+
+
+class TestDayMatchCount(unittest.TestCase):
+    """The day counter uses the calendar window, not remaining kickoffs."""
+
+    def _capture(self) -> tuple[str, tuple[object, ...], int]:
+        captured: dict[str, object] = {}
+
+        def _read_sql(
+                query: str,
+                params: tuple[object, ...]) -> pd.DataFrame:
+            captured["query"] = query
+            captured["params"] = params
+            return pd.DataFrame({"match_count": [12]})
+
+        with patch.object(repository, "_read_sql", side_effect=_read_sql):
+            count = count_day_matches_with_odds(_DAY_START, _DAY_END)
+        return str(captured["query"]), tuple(captured["params"]), count
+
+    def test_count_uses_the_calendar_day_and_odds_exist(self) -> None:
+        query, params, count = self._capture()
+        text = _sql(query)
+        self.assertEqual(count, 12)
+        self.assertIsInstance(count, int)
+        self.assertEqual(
+            params, (_DAY_START, _DAY_END, repository.FOOTBALL_SPORT_ID))
+        self.assertIn("COUNT(DISTINCT mk.id)", text)
+        self.assertIn("mk.game_date >= %s", text)
+        self.assertIn("mk.game_date < %s", text)
+        self.assertIn("mk.sport_id = %s", text)
+        self.assertIn("EXISTS (", text)
+        self.assertIn("FROM odds o", text)
+        self.assertIn("o.match_id = mk.id", text)
+        self.assertEqual(params[0], _DAY_START)
+        self.assertNotEqual(params[0], _NOW)
+        self.assertNotIn("mk.result", text)
+        self.assertNotIn("o.odds", text)
+
+    def test_empty_read_returns_zero(self) -> None:
+        with patch.object(
+                repository,
+                "_read_sql",
+                return_value=pd.DataFrame(columns=["match_count"])):
+            count = count_day_matches_with_odds(_DAY_START, _DAY_END)
+        self.assertEqual(count, 0)
+
+    def test_rejects_a_non_datetime_bound(self) -> None:
+        with self.assertRaises(ValueError):
+            count_day_matches_with_odds(
+                "2026-10-25", _DAY_END)  # type: ignore[arg-type]
 
 
 class TestArtifactGate(unittest.TestCase):

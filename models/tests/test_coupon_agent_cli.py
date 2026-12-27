@@ -31,6 +31,9 @@ _SETS = (
     "backend.services.coupon_agent_service."
     "fetch_coupon_leg_sets_between")
 _CREATE = "backend.services.coupon_agent_service.create_coupon_for_user"
+_COUNT = (
+    "backend.services.coupon_agent_service."
+    "count_day_matches_with_odds")
 _NOW = "backend.services.coupon_agent_service._warsaw_now"
 _PUBLISH = "models.pipeline.core.cli.publish_daily"
 
@@ -323,17 +326,22 @@ def test_dry_run_does_not_insert_and_a_real_run_does() -> None:
     with patch(_FETCH, return_value=_frame()), \
             patch(_ACCOUNT, return_value=account), \
             patch(_SETS, return_value=[]), \
+            patch(_COUNT, return_value=8), \
             patch(_NOW, return_value=_AS_OF), \
             patch(_CREATE, return_value={"id": 41}) as create, \
             redirect_stdout(stdout):
         dry_code = main([
             "publish-coupon-agent",
+            "--username",
+            "agent-kuponowy",
             "--dry-run",
             "--as-of",
             "2026-10-25T12:00:00"])
         assert create.call_count == 0
         write_code = main([
             "publish-coupon-agent",
+            "--username",
+            "agent-kuponowy",
             "--as-of",
             "2026-10-25T12:00:00"])
     assert dry_code == 0
@@ -342,6 +350,8 @@ def test_dry_run_does_not_insert_and_a_real_run_does() -> None:
     # Dwa JSON-y lecą jeden po drugim. Pierwszy jest dry-run.
     first, second = _json_documents(stdout.getvalue())
     assert first["ok"] is True
+    assert len(first["result"]["reports"]) == 1
     assert first["result"]["reports"][0]["coupon_id"] is None
     assert first["result"]["reports"][0]["status"] == "published"
+    assert len(second["result"]["reports"]) == 1
     assert second["result"]["reports"][0]["coupon_id"] == 41

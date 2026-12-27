@@ -42,13 +42,20 @@ _SETS = (
     "backend.services.coupon_agent_service."
     "fetch_coupon_leg_sets_between")
 _CREATE = "backend.services.coupon_agent_service.create_coupon_for_user"
+_COUNT = (
+    "backend.services.coupon_agent_service."
+    "count_day_matches_with_odds")
 _AGENTS = "backend.services.coupon_agent_config.AGENTS"
-_MAX = "backend.services.coupon_agent_config.MAX_COUPONS_PER_DAY"
 _NOW = "backend.services.coupon_agent_service._warsaw_now"
 _LOGGER = "backend.services.coupon_agent_service"
 
-_REASON_DAY = "Coupon already published for this calendar day"
-_REASON_SAME = "Coupon with the same legs already exists today"
+_REASON_LIMIT = "Daily coupon limit already reached"
+_REASON_UNFILLED = (
+    "Daily coupon limit was not filled because no legal coupon remains")
+_AKO_ONE_COUPON_MATCHES = 8
+_AKO_BELOW_FLOOR_MATCHES = 7
+_AKO_STILL_ONE_COUPON_MATCHES = 20
+_SHORT_TWO_COUPON_MATCHES = 20
 
 
 def _row(**overrides: object) -> dict[str, object]:
@@ -94,12 +101,13 @@ def _patched(
         account: object = _UNSET,
         account_side_effect: object = None,
         agents: list[AgentSpec] | None = None,
-        max_per_day: int | None = None,
         create_return: dict[str, int] | None = None,
         create_side_effect: object = None,
         now: datetime | None = None,
         fingerprint: str | None = None,
-        real_gate: bool = False) -> Iterator[dict[str, MagicMock]]:
+        real_gate: bool = False,
+        match_count: int = _AKO_ONE_COUPON_MATCHES) -> Iterator[
+            dict[str, MagicMock]]:
     """Patch I/O around one ``publish_daily`` call."""
     if frame is None:
         frame = _frame()
@@ -128,28 +136,62 @@ def _patched(
         sets_mock = stack.enter_context(
             patch(_SETS, return_value=sets))
         create = stack.enter_context(create_patch)
+        count = stack.enter_context(
+            patch(_COUNT, return_value=match_count))
         if agents is not None:
             stack.enter_context(patch(_AGENTS, agents))
-        if max_per_day is not None:
-            stack.enter_context(patch(_MAX, max_per_day))
         stack.enter_context(patch(_NOW, return_value=now))
         yield {
             "fetch": fetch,
             "bets": bets,
             "account": account_mock,
             "sets": sets_mock,
-            "create": create}
+            "create": create,
+            "count": count}
 
 
 class TestAgentConfig(unittest.TestCase):
-    """The seed account and the daily cap live in config, not the service."""
+    """The three seed accounts and day limits live in config."""
 
-    def test_seed_is_one_coupon_for_agent_kuponowy(self) -> None:
-        self.assertEqual(agent_config.MAX_COUPONS_PER_DAY, 1)
+    def test_seed_lists_three_agents_and_selector_floors(self) -> None:
         self.assertEqual(
             [spec.username for spec in agent_config.AGENTS],
-            ["agent-kuponowy"])
-        self.assertIsNone(agent_config.AGENTS[0].selector)
+            ["agent-kuponowy", "agent-single", "agent-double"])
+        ako = agent_config.AGENTS[0]
+        self.assertEqual(ako.min_matches, agent_config.AKO_MIN_MATCHES)
+        self.assertEqual(ako.limit_kind, "ako")
+        self.assertEqual(ako.selector, agent_config.SelectorConfig())
+        self.assertEqual(
+            agent_config.SelectorConfig().min_combined_odds, 0.0)
+        single = agent_config.AGENTS[1]
+        self.assertEqual(
+            single.min_matches, agent_config.SHORT_MIN_MATCHES)
+        self.assertEqual(single.limit_kind, "short")
+        single_cfg = single.selector
+        self.assertIsNotNone(single_cfg)
+        assert single_cfg is not None
+        self.assertEqual(single_cfg.min_legs, 1)
+        self.assertEqual(single_cfg.max_legs, 1)
+        self.assertEqual(
+            single_cfg.min_leg_odds, agent_config.SINGLE_MIN_ODDS)
+        self.assertEqual(
+            single_cfg.min_combined_odds, agent_config.SINGLE_MIN_ODDS)
+        self.assertEqual(
+            single_cfg.max_combined_odds, agent_config.MAX_COMBINED_ODDS)
+        double = agent_config.AGENTS[2]
+        self.assertEqual(
+            double.min_matches, agent_config.SHORT_MIN_MATCHES)
+        self.assertEqual(double.limit_kind, "short")
+        double_cfg = double.selector
+        self.assertIsNotNone(double_cfg)
+        assert double_cfg is not None
+        self.assertEqual(double_cfg.min_legs, 2)
+        self.assertEqual(double_cfg.max_legs, 2)
+        self.assertEqual(double_cfg.min_leg_odds, 1.50)
+        self.assertEqual(
+            double_cfg.min_combined_odds, agent_config.SINGLE_MIN_ODDS)
+        self.assertEqual(
+            double_cfg.max_combined_odds, agent_config.MAX_COMBINED_ODDS)
 
     def test_service_does_not_load_a_model(self) -> None:
         source = inspect.getsource(service)
@@ -159,20 +201,53 @@ class TestAgentConfig(unittest.TestCase):
         self.assertNotIn("BettingMetaPredictor", source)
 
 
+class TestDailyCouponLimit(unittest.TestCase):
+    """Coupon count follows the match table and never exceeds five."""
+
+    def test_short_boundaries(self) -> None:
+        limit = agent_config.daily_coupon_limit
+        self.assertEqual(limit(3, "short"), 0)
+        self.assertEqual(limit(4, "short"), 1)
+        self.assertEqual(limit(19, "short"), 1)
+        self.assertEqual(limit(20, "short"), 2)
+        self.assertEqual(limit(49, "short"), 4)
+        self.assertEqual(limit(50, "short"), 5)
+
+    def test_ako_boundaries(self) -> None:
+        limit = agent_config.daily_coupon_limit
+        self.assertEqual(limit(7, "ako"), 0)
+        self.assertEqual(limit(8, "ako"), 1)
+        self.assertEqual(limit(39, "ako"), 1)
+        self.assertEqual(limit(40, "ako"), 2)
+        self.assertEqual(limit(119, "ako"), 4)
+        self.assertEqual(limit(120, "ako"), 5)
+
+    def test_hard_cap_and_invalid_input(self) -> None:
+        limit = agent_config.daily_coupon_limit
+        self.assertEqual(limit(200, "short"), 5)
+        self.assertEqual(limit(200, "ako"), 5)
+        with self.assertRaises(ValueError):
+            limit(-1, "ako")
+        with self.assertRaises(ValueError):
+            limit(8, "combo")
+
+
 class TestPublishHappyPath(unittest.TestCase):
     """A legal slip is stored through the shared coupon writer."""
 
     def test_publishes_one_unit_on_single_catalog_events(self) -> None:
         with _patched() as mocks:
-            batch = publish_daily(_AS_OF)
+            batch = publish_daily(_AS_OF, username="agent-kuponowy")
         self.assertEqual(len(batch.reports), 1)
         report = batch.reports[0]
         self.assertEqual(report.username, "agent-kuponowy")
         self.assertEqual(report.status, "published")
         self.assertEqual(report.coupon_id, 41)
+        self.assertEqual(report.coupon_ids, [41])
         self.assertEqual(report.candidate_count, 1)
         self.assertIsNone(report.skipped_reason)
         mocks["account"].assert_called_once_with("agent-kuponowy")
+        mocks["count"].assert_called_once_with(_DAY_START, _DAY_END)
         mocks["fetch"].assert_called_once_with(_AS_OF)
         mocks["sets"].assert_called_once_with(9, _DAY_START, _DAY_END)
         mocks["create"].assert_called_once()
@@ -193,7 +268,7 @@ class TestPublishHappyPath(unittest.TestCase):
         frame = _frame([
             _row(odds=1.49, model_probability=0.70)])
         with _patched(frame=frame) as mocks:
-            batch = publish_daily(_AS_OF)
+            batch = publish_daily(_AS_OF, username="agent-kuponowy")
         self.assertEqual(batch.reports[0].status, "no_bet")
         self.assertEqual(batch.reports[0].candidate_count, 1)
         mocks["create"].assert_not_called()
@@ -203,7 +278,7 @@ class TestPublishHappyPath(unittest.TestCase):
             _row(match_id=10, odds=2.0, model_probability=0.55),
             _row(match_id=11, event_id=2, odds=2.0, model_probability=0.55)])
         with _patched(frame=frame) as mocks:
-            publish_daily(_AS_OF)
+            publish_daily(_AS_OF, username="agent-kuponowy")
         legs = mocks["create"].call_args.args[1]["legs"]
         self.assertEqual(
             [leg["event_ids"] for leg in legs],
@@ -223,50 +298,81 @@ class TestPublishHappyPath(unittest.TestCase):
         """22:30 UTC is still the 25th in Warsaw. The pool uses now."""
         as_of = datetime(2026, 10, 24, 22, 30, tzinfo=timezone.utc)
         with _patched() as mocks:
-            publish_daily(as_of)
+            publish_daily(as_of, username="agent-kuponowy")
         mocks["fetch"].assert_called_once_with(_AS_OF)
         mocks["sets"].assert_called_once_with(9, _DAY_START, _DAY_END)
 
 
 class TestPublishIdempotency(unittest.TestCase):
-    """One coupon per Warsaw day, plus the same leg-set lock."""
+    """The day limit and used events stop a second identical slip."""
 
     def test_second_publish_does_not_insert_a_different_pool(self) -> None:
         frame = _frame([_row(match_id=50, event_id=3)])
         with _patched(
                 frame=frame,
                 sets=[frozenset({(99, 8)})]) as mocks:
-            batch = publish_daily(_AS_OF)
+            batch = publish_daily(_AS_OF, username="agent-kuponowy")
         report = batch.reports[0]
         self.assertEqual(report.status, "already_published")
         self.assertIsNone(report.coupon_id)
+        self.assertEqual(report.coupon_ids, [])
         self.assertEqual(report.candidate_count, 0)
-        self.assertEqual(report.skipped_reason, _REASON_DAY)
+        self.assertEqual(report.skipped_reason, _REASON_LIMIT)
         mocks["fetch"].assert_not_called()
         mocks["create"].assert_not_called()
 
-    def test_same_leg_set_blocks_when_the_daily_cap_allows_another(
-            self) -> None:
+    def test_used_event_does_not_return_on_a_later_coupon(self) -> None:
+        frame = _frame([
+            _row(
+                match_id=10,
+                event_id=1,
+                odds=2.40,
+                model_probability=0.50),
+            _row(
+                match_id=11,
+                event_id=2,
+                odds=2.50,
+                model_probability=0.48)])
         with _patched(
+                frame=frame,
                 sets=[frozenset({(10, 1)})],
-                max_per_day=2) as mocks:
-            batch = publish_daily(_AS_OF)
+                match_count=_SHORT_TWO_COUPON_MATCHES) as mocks:
+            batch = publish_daily(_AS_OF, username="agent-single")
         report = batch.reports[0]
-        self.assertEqual(report.status, "already_published")
-        self.assertEqual(report.skipped_reason, _REASON_SAME)
-        self.assertEqual(report.candidate_count, 1)
-        mocks["fetch"].assert_called_once()
-        mocks["create"].assert_not_called()
-
-    def test_same_match_with_another_event_is_not_the_same_set(
-            self) -> None:
-        with _patched(
-                sets=[frozenset({(10, 2)})],
-                max_per_day=2) as mocks:
-            batch = publish_daily(_AS_OF)
-        self.assertEqual(batch.reports[0].status, "published")
-        self.assertEqual(batch.reports[0].coupon_id, 41)
+        self.assertEqual(report.status, "published")
+        self.assertEqual(report.coupon_ids, [41])
         mocks["create"].assert_called_once()
+        legs = mocks["create"].call_args.args[1]["legs"]
+        self.assertEqual(legs[0]["match_id"], 11)
+        self.assertEqual(legs[0]["event_ids"], [2])
+
+    def test_same_match_may_return_with_another_event(self) -> None:
+        frame = _frame([
+            _row(
+                match_id=10,
+                event_id=1,
+                odds=2.40,
+                model_probability=0.55),
+            _row(
+                match_id=10,
+                event_id=2,
+                odds=2.50,
+                model_probability=0.45)])
+        with _patched(
+                frame=frame,
+                match_count=_SHORT_TWO_COUPON_MATCHES,
+                create_side_effect=[{"id": 41}, {"id": 42}]) as mocks:
+            batch = publish_daily(_AS_OF, username="agent-single")
+        report = batch.reports[0]
+        self.assertEqual(report.status, "published")
+        self.assertEqual(report.coupon_ids, [41, 42])
+        self.assertEqual(report.coupon_id, 42)
+        self.assertEqual(mocks["create"].call_count, 2)
+        first = mocks["create"].call_args_list[0].args[1]["legs"]
+        second = mocks["create"].call_args_list[1].args[1]["legs"]
+        self.assertEqual(first[0]["match_id"], 10)
+        self.assertEqual(second[0]["match_id"], 10)
+        self.assertNotEqual(first[0]["event_ids"], second[0]["event_ids"])
 
     def test_previous_day_as_of_does_not_insert_on_a_second_call(
             self) -> None:
@@ -281,6 +387,175 @@ class TestPublishIdempotency(unittest.TestCase):
                     "as_of must fall on the current Warsaw day")
         mocks["create"].assert_not_called()
         mocks["fetch"].assert_not_called()
+
+
+class TestPublishDayLimit(unittest.TestCase):
+    """One run fills the day limit and never repeats an event."""
+
+    def test_limit_two_writes_two_coupons_without_repeating_an_event(
+            self) -> None:
+        frame = _frame([
+            _row(
+                match_id=10,
+                event_id=1,
+                odds=2.40,
+                model_probability=0.50),
+            _row(
+                match_id=11,
+                event_id=2,
+                odds=2.50,
+                model_probability=0.48)])
+        with _patched(
+                frame=frame,
+                match_count=_SHORT_TWO_COUPON_MATCHES,
+                create_side_effect=[{"id": 41}, {"id": 42}]) as mocks:
+            batch = publish_daily(_AS_OF, username="agent-single")
+        report = batch.reports[0]
+        self.assertEqual(report.status, "published")
+        self.assertEqual(report.coupon_ids, [41, 42])
+        self.assertEqual(report.coupon_id, 42)
+        self.assertEqual(report.candidate_count, 2)
+        self.assertEqual(mocks["create"].call_count, 2)
+        used = []
+        for call in mocks["create"].call_args_list:
+            leg = call.args[1]["legs"][0]
+            used.append((leg["match_id"], leg["event_ids"][0]))
+        self.assertEqual(len(used), len(set(used)))
+
+    def test_second_run_after_the_limit_is_already_published(self) -> None:
+        with _patched(
+                sets=[
+                    frozenset({(10, 1)}),
+                    frozenset({(11, 2)})],
+                match_count=_SHORT_TWO_COUPON_MATCHES) as mocks:
+            batch = publish_daily(_AS_OF, username="agent-single")
+        report = batch.reports[0]
+        self.assertEqual(report.status, "already_published")
+        self.assertEqual(report.skipped_reason, _REASON_LIMIT)
+        mocks["fetch"].assert_not_called()
+        mocks["create"].assert_not_called()
+
+    def test_single_with_three_matches_does_not_insert(self) -> None:
+        with _patched(match_count=3) as mocks:
+            batch = publish_daily(_AS_OF, username="agent-single")
+        report = batch.reports[0]
+        self.assertEqual(report.status, "no_bet")
+        self.assertIsNone(report.skipped_reason)
+        mocks["fetch"].assert_not_called()
+        mocks["create"].assert_not_called()
+
+    def test_ako_with_seven_matches_does_not_insert(self) -> None:
+        with _patched(match_count=_AKO_BELOW_FLOOR_MATCHES) as mocks:
+            batch = publish_daily(_AS_OF, username="agent-kuponowy")
+        report = batch.reports[0]
+        self.assertEqual(report.status, "no_bet")
+        self.assertIsNone(report.skipped_reason)
+        mocks["fetch"].assert_not_called()
+        mocks["create"].assert_not_called()
+
+    def test_ako_with_twenty_matches_still_writes_one_coupon(self) -> None:
+        # Cztery mecze: AKO mieści trzy nogi 1.8, czwarty zostaje.
+        # Przy limicie short=2 drugi kupon by wszedł; ako przy 20 daje 1.
+        frame = _frame([
+            _row(match_id=10, event_id=1),
+            _row(match_id=11, event_id=2),
+            _row(match_id=12, event_id=3),
+            _row(match_id=13, event_id=4)])
+        with _patched(
+                frame=frame,
+                match_count=_AKO_STILL_ONE_COUPON_MATCHES) as mocks:
+            batch = publish_daily(_AS_OF, username="agent-kuponowy")
+        report = batch.reports[0]
+        self.assertEqual(report.status, "published")
+        self.assertEqual(report.coupon_ids, [41])
+        mocks["create"].assert_called_once()
+        legs = mocks["create"].call_args.args[1]["legs"]
+        self.assertLess(len(legs), 4)
+
+    def test_double_limit_two_keeps_two_legs_and_fresh_events(
+            self) -> None:
+        frame = _frame([
+            _row(match_id=10, event_id=1),
+            _row(match_id=11, event_id=2),
+            _row(match_id=12, event_id=3),
+            _row(match_id=13, event_id=4)])
+        with _patched(
+                frame=frame,
+                match_count=_SHORT_TWO_COUPON_MATCHES,
+                create_side_effect=[{"id": 41}, {"id": 42}]) as mocks:
+            batch = publish_daily(_AS_OF, username="agent-double")
+        report = batch.reports[0]
+        self.assertEqual(report.status, "published")
+        self.assertEqual(report.coupon_ids, [41, 42])
+        self.assertEqual(mocks["create"].call_count, 2)
+        used: list[tuple[int, int]] = []
+        for call in mocks["create"].call_args_list:
+            legs = call.args[1]["legs"]
+            self.assertEqual(len(legs), 2)
+            for leg in legs:
+                self.assertEqual(len(leg["event_ids"]), 1)
+                used.append((leg["match_id"], leg["event_ids"][0]))
+        self.assertEqual(len(used), 4)
+        self.assertEqual(len(used), len(set(used)))
+
+    def test_min_matches_blocks_when_limit_kind_would_play(self) -> None:
+        agents = [
+            AgentSpec(
+                "agent-kuponowy",
+                min_matches=10,
+                limit_kind="short")]
+        with _patched(
+                agents=agents,
+                match_count=_AKO_ONE_COUPON_MATCHES) as mocks:
+            batch = publish_daily(_AS_OF, username="agent-kuponowy")
+        self.assertEqual(batch.reports[0].status, "no_bet")
+        mocks["fetch"].assert_not_called()
+        mocks["create"].assert_not_called()
+
+    def test_unfilled_limit_keeps_the_existing_coupon(self) -> None:
+        frame = _frame([
+            _row(
+                match_id=10,
+                event_id=1,
+                odds=2.40,
+                model_probability=0.50)])
+        with _patched(
+                frame=frame,
+                sets=[frozenset({(10, 1)})],
+                match_count=_SHORT_TWO_COUPON_MATCHES) as mocks:
+            batch = publish_daily(_AS_OF, username="agent-single")
+        report = batch.reports[0]
+        self.assertEqual(report.status, "already_published")
+        self.assertEqual(report.skipped_reason, _REASON_UNFILLED)
+        self.assertEqual(report.candidate_count, 1)
+        mocks["create"].assert_not_called()
+
+    def test_dry_run_logs_every_slip_and_does_not_insert(self) -> None:
+        frame = _frame([
+            _row(
+                match_id=10,
+                event_id=1,
+                odds=2.40,
+                model_probability=0.50),
+            _row(
+                match_id=11,
+                event_id=2,
+                odds=2.50,
+                model_probability=0.48)])
+        with _patched(
+                frame=frame,
+                match_count=_SHORT_TWO_COUPON_MATCHES) as mocks:
+            with self.assertLogs(_LOGGER, level="INFO") as captured:
+                batch = publish_daily(
+                    _AS_OF, username="agent-single", dry_run=True)
+        report = batch.reports[0]
+        self.assertEqual(report.status, "published")
+        self.assertIsNone(report.coupon_id)
+        self.assertEqual(report.coupon_ids, [])
+        mocks["create"].assert_not_called()
+        text = "\n".join(captured.output)
+        self.assertIn("10:1@2.4", text)
+        self.assertIn("11:2@2.5", text)
 
 
 class TestPublishAgents(unittest.TestCase):
@@ -365,7 +640,8 @@ class TestPublishDryRunAndNoBet(unittest.TestCase):
     def test_dry_run_logs_legs_and_does_not_insert(self) -> None:
         with _patched() as mocks:
             with self.assertLogs(_LOGGER, level="INFO") as captured:
-                batch = publish_daily(_AS_OF, dry_run=True)
+                batch = publish_daily(
+                    _AS_OF, username="agent-kuponowy", dry_run=True)
         report = batch.reports[0]
         self.assertEqual(report.status, "published")
         self.assertIsNone(report.coupon_id)
@@ -378,7 +654,7 @@ class TestPublishDryRunAndNoBet(unittest.TestCase):
 
     def test_empty_pool_is_no_bet(self) -> None:
         with _patched(frame=pd.DataFrame()) as mocks:
-            batch = publish_daily(_AS_OF)
+            batch = publish_daily(_AS_OF, username="agent-kuponowy")
         report = batch.reports[0]
         self.assertEqual(report.status, "no_bet")
         self.assertIsNone(report.coupon_id)
@@ -390,7 +666,7 @@ class TestPublishDryRunAndNoBet(unittest.TestCase):
         frame = _frame([
             _row(odds=1.40, model_probability=0.70)])
         with _patched(frame=frame) as mocks:
-            batch = publish_daily(_AS_OF)
+            batch = publish_daily(_AS_OF, username="agent-kuponowy")
         self.assertEqual(batch.reports[0].status, "no_bet")
         self.assertEqual(batch.reports[0].candidate_count, 1)
         mocks["create"].assert_not_called()
@@ -399,9 +675,34 @@ class TestPublishDryRunAndNoBet(unittest.TestCase):
         error = TipsterUnprocessableError("Odds must be at least 1.01")
         with _patched(create_side_effect=error) as mocks:
             with self.assertRaises(TipsterUnprocessableError) as ctx:
-                publish_daily(_AS_OF)
+                publish_daily(_AS_OF, username="agent-kuponowy")
         self.assertIs(ctx.exception, error)
         mocks["create"].assert_called_once()
+
+    def test_second_coupon_write_error_keeps_the_first_insert(
+            self) -> None:
+        error = TipsterUnprocessableError("Odds must be at least 1.01")
+        frame = _frame([
+            _row(
+                match_id=10,
+                event_id=1,
+                odds=2.40,
+                model_probability=0.50),
+            _row(
+                match_id=11,
+                event_id=2,
+                odds=2.50,
+                model_probability=0.48)])
+        with _patched(
+                frame=frame,
+                match_count=_SHORT_TWO_COUPON_MATCHES,
+                create_side_effect=[{"id": 41}, error]) as mocks:
+            with self.assertRaises(TipsterUnprocessableError) as ctx:
+                publish_daily(_AS_OF, username="agent-single")
+        self.assertIs(ctx.exception, error)
+        self.assertEqual(mocks["create"].call_count, 2)
+        first = mocks["create"].call_args_list[0].args[1]["legs"]
+        self.assertEqual(first[0]["match_id"], 10)
 
     def test_as_of_must_be_a_datetime(self) -> None:
         with _patched() as mocks:
@@ -419,7 +720,7 @@ class TestVerdictPool(unittest.TestCase):
 
     def test_ready_digest_reads_bet_rows_and_keeps_the_stake(self) -> None:
         with _patched(fingerprint=_DIGEST) as mocks:
-            batch = publish_daily(_AS_OF)
+            batch = publish_daily(_AS_OF, username="agent-kuponowy")
         self.assertEqual(batch.reports[0].status, "published")
         mocks["fetch"].assert_not_called()
         mocks["bets"].assert_called_once_with(_DIGEST, _AS_OF)
@@ -428,7 +729,7 @@ class TestVerdictPool(unittest.TestCase):
 
     def test_missing_digest_does_not_read_verdicts(self) -> None:
         with _patched() as mocks:
-            publish_daily(_AS_OF)
+            publish_daily(_AS_OF, username="agent-kuponowy")
         mocks["fetch"].assert_called_once()
         mocks["bets"].assert_not_called()
 
@@ -436,7 +737,8 @@ class TestVerdictPool(unittest.TestCase):
         with self._artifact(
                 {"brier": 0.9, "reliability": 0.01, "roi": 0.1},
                 {"model_fingerprint": _DIGEST}) as mocks:
-            batch = publish_daily(_AS_OF, allow_unready=True)
+            batch = publish_daily(
+                _AS_OF, username="agent-kuponowy", allow_unready=True)
         self.assertEqual(batch.reports[0].status, "published")
         mocks["fetch"].assert_not_called()
         mocks["bets"].assert_called_once_with(_DIGEST, _AS_OF)
@@ -445,7 +747,7 @@ class TestVerdictPool(unittest.TestCase):
         with self._artifact(
                 {"brier": 0.9, "reliability": 0.01, "roi": 0.1},
                 {"model_fingerprint": _DIGEST}) as mocks:
-            batch = publish_daily(_AS_OF)
+            batch = publish_daily(_AS_OF, username="agent-kuponowy")
         self.assertEqual(batch.reports[0].status, "published")
         mocks["fetch"].assert_called_once()
         mocks["bets"].assert_not_called()
@@ -461,7 +763,8 @@ class TestVerdictPool(unittest.TestCase):
                     agent_config,
                     "BETTING_ARTIFACT_DIR",
                     directory), _patched(real_gate=True) as mocks:
-                batch = publish_daily(_AS_OF)
+                batch = publish_daily(
+                    _AS_OF, username="agent-kuponowy")
         self.assertEqual(batch.reports[0].status, "published")
         mocks["fetch"].assert_called_once()
         mocks["bets"].assert_not_called()

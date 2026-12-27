@@ -7,6 +7,8 @@ import math
 import unittest
 from datetime import datetime, timedelta
 
+from backend.services.coupon_agent_config import MAX_COMBINED_ODDS
+from backend.services.coupon_agent_config import SINGLE_MIN_ODDS
 from backend.services.coupon_agent_config import SelectorConfig
 from backend.services.coupon_agent_selector import (
     AgentCandidate,
@@ -16,6 +18,18 @@ from backend.services import coupon_agent_selector as selector
 
 
 _CFG = SelectorConfig()
+_SINGLE_CFG = SelectorConfig(
+    min_legs=1,
+    max_legs=1,
+    min_leg_odds=SINGLE_MIN_ODDS,
+    min_combined_odds=SINGLE_MIN_ODDS,
+    max_combined_odds=MAX_COMBINED_ODDS)
+_DOUBLE_CFG = SelectorConfig(
+    min_legs=2,
+    max_legs=2,
+    min_leg_odds=1.50,
+    min_combined_odds=SINGLE_MIN_ODDS,
+    max_combined_odds=MAX_COMBINED_ODDS)
 
 
 def _candidate(
@@ -284,6 +298,106 @@ class TestCouponShape(unittest.TestCase):
         self.assertNotIn("read_sql", source)
         self.assertNotIn("pandas", source)
         self.assertNotIn("model.joblib", source)
+
+
+class TestSingleAndDoubleRules(unittest.TestCase):
+    """Single and Double keep exact leg counts and the odds floor."""
+
+    def test_single_price_below_the_floor_is_no_bet(self) -> None:
+        candidate = _candidate(
+            match_id=1,
+            odds=2.29,
+            model_probability=0.45)
+        selection = select_coupon([candidate], _SINGLE_CFG)
+        self.assertEqual(selection.reason, "no_bet")
+        self.assertEqual(selection.legs, [])
+
+    def test_single_price_at_the_floor_stays_on_the_slip(self) -> None:
+        candidate = _candidate(
+            match_id=1,
+            odds=2.30,
+            model_probability=0.45)
+        selection = select_coupon([candidate], _SINGLE_CFG)
+        self.assertEqual(selection.reason, "published")
+        self.assertEqual(len(selection.legs), 1)
+        self.assertAlmostEqual(selection.combined_odds, 2.30)
+
+    def test_two_legal_singles_do_not_share_one_coupon(self) -> None:
+        first = _candidate(
+            match_id=1,
+            odds=2.40,
+            model_probability=0.44)
+        second = _candidate(
+            match_id=2,
+            odds=2.50,
+            model_probability=0.42)
+        selection = select_coupon([second, first], _SINGLE_CFG)
+        self.assertEqual(selection.reason, "published")
+        self.assertEqual(len(selection.legs), 1)
+
+    def test_double_with_one_leg_is_no_bet(self) -> None:
+        candidate = _candidate(
+            match_id=1,
+            odds=2.50,
+            model_probability=0.42)
+        selection = select_coupon([candidate], _DOUBLE_CFG)
+        self.assertEqual(selection.reason, "no_bet")
+        self.assertEqual(selection.legs, [])
+
+    def test_double_product_below_the_floor_is_no_bet(self) -> None:
+        first = _candidate(
+            match_id=1,
+            odds=1.50,
+            model_probability=0.70)
+        second = _candidate(
+            match_id=2,
+            odds=1.50,
+            model_probability=0.70)
+        self.assertLess(first.odds * second.odds, SINGLE_MIN_ODDS)
+        selection = select_coupon([first, second], _DOUBLE_CFG)
+        self.assertEqual(selection.reason, "no_bet")
+        self.assertEqual(selection.legs, [])
+
+    def test_double_product_inside_the_band_is_published(self) -> None:
+        first = _candidate(
+            match_id=1,
+            odds=1.50,
+            model_probability=0.70)
+        second = _candidate(
+            match_id=2,
+            odds=1.54,
+            model_probability=0.68)
+        product = first.odds * second.odds
+        self.assertGreaterEqual(product, SINGLE_MIN_ODDS)
+        self.assertLessEqual(product, MAX_COMBINED_ODDS)
+        selection = select_coupon([second, first], _DOUBLE_CFG)
+        self.assertEqual(selection.reason, "published")
+        self.assertEqual(_ids(selection), [1, 2])
+        self.assertAlmostEqual(selection.combined_odds, product)
+
+    def test_double_does_not_take_a_third_leg(self) -> None:
+        legs = [
+            _candidate(
+                match_id=index,
+                odds=1.60,
+                model_probability=0.66)
+            for index in range(1, 4)]
+        selection = select_coupon(legs, _DOUBLE_CFG)
+        self.assertEqual(selection.reason, "published")
+        self.assertEqual(len(selection.legs), 2)
+        self.assertLessEqual(
+            selection.combined_odds,
+            MAX_COMBINED_ODDS)
+
+    def test_ako_still_accepts_one_leg_at_one_and_a_half(self) -> None:
+        candidate = _candidate(
+            match_id=1,
+            odds=1.50,
+            model_probability=0.70)
+        selection = select_coupon([candidate], _CFG)
+        self.assertEqual(selection.reason, "published")
+        self.assertEqual(len(selection.legs), 1)
+        self.assertAlmostEqual(selection.combined_odds, 1.50)
 
 
 if __name__ == "__main__":
