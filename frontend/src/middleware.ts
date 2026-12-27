@@ -24,6 +24,11 @@ export function middleware(request: NextRequest) {
     return nextWithPathname(request);
   }
 
+  // matcher zostaje, żeby layout dostał x-pathname przy first-login
+  if (pathname === "/prywatnosc" || pathname === "/prywatnosc/") {
+    return nextWithPathname(request);
+  }
+
   // wywołania API bez sesji -> 401 JSON (nie HTML redirect)
   if (pathname.startsWith("/api/")) {
     return NextResponse.json({ detail: "Not authenticated" }, { status: 401 });

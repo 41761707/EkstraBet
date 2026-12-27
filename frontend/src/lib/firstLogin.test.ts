@@ -13,6 +13,11 @@ describe("isFirstLoginExemptPath", () => {
     expect(isFirstLoginExemptPath(FIRST_LOGIN_PATH)).toBe(true);
   });
 
+  it("allows the privacy notice with and without a trailing slash", () => {
+    expect(isFirstLoginExemptPath("/prywatnosc")).toBe(true);
+    expect(isFirstLoginExemptPath("/prywatnosc/")).toBe(true);
+  });
+
   it("does not exempt the rest of the app", () => {
     expect(isFirstLoginExemptPath("/")).toBe(false);
     expect(isFirstLoginExemptPath("/stats")).toBe(false);
@@ -37,6 +42,11 @@ describe("shouldRedirectToFirstLogin", () => {
   it("keeps users on login and the completion form", () => {
     expect(shouldRedirectToFirstLogin(true, "/login", true)).toBe(false);
     expect(shouldRedirectToFirstLogin(true, FIRST_LOGIN_PATH, true)).toBe(false);
+  });
+
+  it("keeps first-login users on the privacy notice", () => {
+    expect(shouldRedirectToFirstLogin(true, "/prywatnosc", true)).toBe(false);
+    expect(shouldRedirectToFirstLogin(true, "/prywatnosc/", true)).toBe(false);
   });
 
   it("does not redirect completed accounts or when auth is off", () => {

@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { HomeReleaseNotes } from "@/components/home/HomeReleaseNotes";
 import { HomeSection } from "@/components/home/HomeSection";
+import { PRIVACY_PATH } from "@/lib/privacyPath";
 
 const offerCards = [
   {
@@ -208,6 +209,16 @@ export function HomeStaticSections() {
         <p className="mt-4 text-sm text-subtle">Autor projektu: Radikey</p>
         <p className="text-sm text-subtle">
           Projekt rozwijany przez pasjonatów dla pasjonatów
+        </p>
+        <p className="mt-4 text-sm leading-relaxed text-muted">
+          Informacja o przetwarzaniu danych:{" "}
+          <Link
+            href={PRIVACY_PATH}
+            className="text-accent-text transition hover:text-accent-text-hover"
+          >
+            Prywatność
+          </Link>
+          .
         </p>
       </HomeSection>
 

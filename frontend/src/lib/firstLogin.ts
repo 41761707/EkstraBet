@@ -2,7 +2,12 @@ export const FIRST_LOGIN_PATH = "/first-login";
 export const FIRST_LOGIN_REQUIRED_DETAIL = "first_login_required";
 export const PATHNAME_HEADER = "x-pathname";
 
-const FIRST_LOGIN_EXEMPT_PATHS = new Set(["/login", FIRST_LOGIN_PATH]);
+const FIRST_LOGIN_EXEMPT_PATHS = new Set([
+  "/login",
+  FIRST_LOGIN_PATH,
+  "/prywatnosc",
+  "/prywatnosc/",
+]);
 
 export function isFirstLoginExemptPath(pathname: string): boolean {
   return FIRST_LOGIN_EXEMPT_PATHS.has(pathname);

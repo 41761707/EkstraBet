@@ -68,6 +68,14 @@ describe("isMoreNavActive", () => {
     expect(isMoreNavActive("/moje-zaklady")).toBe(true);
   });
 
+  it("includes the privacy notice in Więcej", () => {
+    expect(MORE_NAV_LINKS).toContainEqual({
+      href: "/prywatnosc",
+      label: "Prywatność",
+    });
+    expect(isMoreNavActive("/prywatnosc")).toBe(true);
+  });
+
   it("marks the admin panel as an overflow destination when the link is shown", () => {
     expect(isMoreNavActive("/admin")).toBe(false);
     expect(isMoreNavActive("/admin", getMoreNavLinks(true))).toBe(true);

@@ -2,11 +2,13 @@
 
 import type { FormEvent } from "react";
 import { useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 
 import { INPUT_CLASS_NAME } from "@/components/inputStyles";
 import { resolvePostLoginPath } from "@/lib/authCookie";
 import { navigateAfterAuth } from "@/lib/clientNavigation";
+import { PRIVACY_PATH } from "@/lib/privacyPath";
 
 const LOGIN_INPUT_CLASS_NAME = `rounded-md ${INPUT_CLASS_NAME}`;
 
@@ -111,6 +113,15 @@ export function LoginForm() {
           {isSubmitting ? "Logowanie…" : "Zaloguj"}
         </button>
       </form>
+
+      <p className="text-center text-sm text-muted">
+        <Link
+          href={PRIVACY_PATH}
+          className="transition hover:text-accent-text"
+        >
+          Prywatność
+        </Link>
+      </p>
     </div>
   );
 }

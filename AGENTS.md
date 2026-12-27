@@ -65,7 +65,7 @@ Pozostałe identyfikatory pobieraj z bazy przy pomocy MCP.
 Trasy UI (App Router): `/` ligi, `/leagues/[leagueId]`, `/teams/[teamId]`,
 `/matches/[matchId]`, `/bets`, `/stats`, `/players`, `/predictions/simulate`,
 `/typers`, `/moje-zaklady`, `/typer-lm`, `/profile`, `/chat`, `/admin`,
-`/o-modelach`, `/nhl/predictions`.
+`/o-modelach`, `/nhl/predictions`, `/prywatnosc`, `/login`, `/first-login`.
 
 ## Kursy i wyniki — raz na dobę
 

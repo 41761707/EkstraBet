@@ -2,6 +2,7 @@
 
 import type { FormEvent } from "react";
 import { useState } from "react";
+import Link from "next/link";
 
 import {
   mapCompleteFirstLoginError,
@@ -10,6 +11,7 @@ import {
 import { PasswordField } from "@/components/auth/PasswordField";
 import { INPUT_CLASS_NAME } from "@/components/inputStyles";
 import { navigateAfterAuth } from "@/lib/clientNavigation";
+import { PRIVACY_PATH } from "@/lib/privacyPath";
 
 interface FirstLoginFormProps {
   initialUsername: string;
@@ -97,6 +99,15 @@ export function FirstLoginForm({
         onNewPasswordConfirmChange={setNewPasswordConfirm}
         onSubmit={handleSubmit}
       />
+
+      <p className="text-center text-sm text-muted">
+        <Link
+          href={PRIVACY_PATH}
+          className="transition hover:text-accent-text"
+        >
+          Prywatność
+        </Link>
+      </p>
     </div>
   );
 }
