@@ -16,6 +16,7 @@ export const MORE_NAV_LINKS = [
   { href: "/typers", label: "Ranking typerów" },
   { href: "/predictions/simulate", label: "Symulacja" },
   { href: "/o-modelach", label: "O modelach" },
+  { href: "/prywatnosc", label: "Prywatność" },
   { href: "/chat", label: "Asystent" },
 ] as const;
 
