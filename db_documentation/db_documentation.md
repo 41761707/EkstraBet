@@ -30,6 +30,9 @@ Diagram relacji: [`db_erd.mermaid`](db_erd.mermaid).
 - [EVENTS](#events) (Typy zakładów)
 - [FINAL_PREDICTIONS](#final_predictions) (Wskaźniki predykcji ostatecznych)
 - [FOOTBALL_MATCH_HALF_STATS](#football_match_half_stats) (Statystyki piłkarskie według części meczu)
+- [FOOTBALL_MATCH_LINEUP_PLAYERS](#football_match_lineup_players) (Zawodnicy składu meczowego w piłce nożnej)
+- [FOOTBALL_MATCH_LINEUPS](#football_match_lineups) (Formacja i źródło składu drużyny w meczu piłkarskim)
+- [FOOTBALL_MATCH_SUBSTITUTIONS](#football_match_substitutions) (Zmiany zawodników w meczu piłkarskim)
 - [FOOTBALL_PLAYER_FLASH_UNMATCHED](#football_player_flash_unmatched) (Kolejka niedopasowanych zawodników Flashscore)
 - [FOOTBALL_PLAYER_NAME_ALIASES](#football_player_name_aliases) (Ręczne aliasy nazw zawodników)
 - [FOOTBALL_PLAYER_STATS](#football_player_stats) (Boxscore meczowy w piłce nożnej)
@@ -739,6 +742,115 @@ Dane wyliczane przez pipeline predykcji; `OUTCOME` uzupełniane po zakończeniu 
 **Sposób generowania danych do tabeli:**
 
 Dane pobierane z internetu (**scrapper.py** oraz **update_scraper.py**).
+
+---
+
+### FOOTBALL_MATCH_LINEUP_PLAYERS
+
+(Zawodnicy składu drużyny w rozegranym meczu piłkarskim)
+
+
+| POLE                 | DOMENA      | ZAKRES | UWAGI                                                                 | WARTOŚC DOMYŚLNA         |
+| -------------------- | ----------- | ------ | --------------------------------------------------------------------- | ------------------------ |
+| **ID**               | INT         | INT    | ID wiersza zawodnika w składzie meczu                                 | AUTOMATYCZNIE GENEROWANY |
+| *MATCH_ID*           | INT         | INT    | Klucz obcy, powiązanie z tabelą *matches*                             | NOT NULL                 |
+| *TEAM_ID*            | INT         | INT    | Klucz obcy, powiązanie z tabelą *teams*                               | NOT NULL                 |
+| *PLAYER_ID*          | INT         | INT    | Klucz obcy, powiązanie z tabelą *players*                             | NULL                     |
+| FLASH_ID             | VARCHAR(20) | STRING | ID zawodnika na Flashscore                                            | NULL                     |
+| FLASH_NAME           | VARCHAR(80) | STRING | Nazwa zawodnika z Flashscore                                          | NOT NULL                 |
+| SHIRT_NUMBER         | INT         | INT    | Numer na koszulce w tym meczu                                         | NULL                     |
+| IS_STARTER           | TINYINT     | {0,1}  | Czy zawodnik wyszedł w składzie wyjściowym (1 - tak, 0 - nie)         | NOT NULL                 |
+| IS_GOALKEEPER        | TINYINT     | {0,1}  | Czy zawodnik jest oznaczony jako bramkarz (1 - tak, 0 - nie)          | NOT NULL                 |
+| LINE_INDEX           | INT         | INT    | Numer rzędu formacji na boisku                                        | NULL                     |
+| SLOT_INDEX           | INT         | INT    | Numer miejsca w rzędzie formacji                                      | NULL                     |
+| CAME_ON              | TINYINT     | {0,1}  | Czy rezerwowy wszedł na boisko (1 - tak, 0 - nie)                     | NOT NULL                 |
+| MINUTE_ON            | INT         | INT    | Minuta wejścia na boisko                                              | NULL                     |
+| MINUTE_OFF           | INT         | INT    | Minuta zejścia z boiska                                               | NULL                     |
+| REPLACED_FLASH_ID    | VARCHAR(20) | STRING | ID Flashscore zawodnika, którego ten zawodnik zastąpił                | NULL                     |
+| *REPLACED_PLAYER_ID* | INT         | INT    | Klucz obcy, powiązanie z tabelą *players* dla zastąpionego zawodnika  | NULL                     |
+| POSITION             | VARCHAR(16) | STRING | Kod pozycji zawodnika w tym meczu                                     | NULL                     |
+| MINUTES_PLAYED       | INT         | INT    | Liczba minut rozegranych przez zawodnika w tym meczu                  | NULL                     |
+
+
+**Ograniczenia/Indeksy:**
+
+- Klucz główny: `ID`
+- Klucz obcy: `MATCH_ID` → `matches(ID)`
+- Klucz obcy: `TEAM_ID` → `teams(ID)`
+- Klucz obcy: `PLAYER_ID` → `players(ID)`
+- Klucz obcy: `REPLACED_PLAYER_ID` → `players(ID)`
+- **Unikalny indeks:** `(MATCH_ID, TEAM_ID, FLASH_NAME)` — jeden wiersz na nazwę Flashscore w meczu i drużynie
+- **Indeks:** `(MATCH_ID, IS_STARTER)` — odczyt składu wyjściowego meczu
+- **Indeks:** `(PLAYER_ID)` — odczyt występów zawodnika w składach
+- **Indeks:** `(TEAM_ID)` — klucz obcy drużyny
+- **Indeks:** `(REPLACED_PLAYER_ID)` — klucz obcy zastąpionego zawodnika
+
+**Sposób generowania danych do tabeli:**
+
+Dane pobierane z internetu (skład meczu z Flashscore).
+
+---
+
+### FOOTBALL_MATCH_LINEUPS
+
+(Formacja i źródło składu drużyny w meczu piłkarskim)
+
+
+| POLE        | DOMENA      | ZAKRES | UWAGI                                              | WARTOŚC DOMYŚLNA         |
+| ----------- | ----------- | ------ | -------------------------------------------------- | ------------------------ |
+| **ID**      | INT         | INT    | ID rekordu składu drużyny w meczu                  | AUTOMATYCZNIE GENEROWANY |
+| *MATCH_ID*  | INT         | INT    | Klucz obcy, powiązanie z tabelą *matches*          | NOT NULL                 |
+| *TEAM_ID*   | INT         | INT    | Klucz obcy, powiązanie z tabelą *teams*            | NOT NULL                 |
+| FORMATION   | VARCHAR(16) | STRING | Ustawienie drużyny w tym meczu                     | NULL                     |
+| SOURCE      | VARCHAR(16) | STRING | Źródło zapisu składu                               | NOT NULL                 |
+
+
+**Ograniczenia/Indeksy:**
+
+- Klucz główny: `ID`
+- Klucz obcy: `MATCH_ID` → `matches(ID)`
+- Klucz obcy: `TEAM_ID` → `teams(ID)`
+- **Unikalny indeks:** `(MATCH_ID, TEAM_ID)` — jeden skład na drużynę w meczu
+- **Indeks:** `(TEAM_ID)` — klucz obcy drużyny
+
+**Sposób generowania danych do tabeli:**
+
+Dane pobierane z internetu (skład meczu z Flashscore).
+
+---
+
+### FOOTBALL_MATCH_SUBSTITUTIONS
+
+(Zmiany zawodników w meczu piłkarskim)
+
+
+| POLE                  | DOMENA      | ZAKRES | UWAGI                                                              | WARTOŚC DOMYŚLNA         |
+| --------------------- | ----------- | ------ | ------------------------------------------------------------------ | ------------------------ |
+| **ID**                | INT         | INT    | ID zmiany w meczu                                                  | AUTOMATYCZNIE GENEROWANY |
+| *MATCH_ID*            | INT         | INT    | Klucz obcy, powiązanie z tabelą *matches*                          | NOT NULL                 |
+| *TEAM_ID*             | INT         | INT    | Klucz obcy, powiązanie z tabelą *teams*                            | NOT NULL                 |
+| MINUTE                | INT         | INT    | Minuta zmiany                                                      | NULL                     |
+| PLAYER_ON_FLASH_ID    | VARCHAR(20) | STRING | ID Flashscore zawodnika wchodzącego                                | NULL                     |
+| PLAYER_OFF_FLASH_ID   | VARCHAR(20) | STRING | ID Flashscore zawodnika schodzącego                                | NULL                     |
+| *PLAYER_ON_ID*        | INT         | INT    | Klucz obcy, powiązanie z tabelą *players* dla zawodnika wchodzącego | NULL                    |
+| *PLAYER_OFF_ID*       | INT         | INT    | Klucz obcy, powiązanie z tabelą *players* dla zawodnika schodzącego | NULL                    |
+
+
+**Ograniczenia/Indeksy:**
+
+- Klucz główny: `ID`
+- Klucz obcy: `MATCH_ID` → `matches(ID)`
+- Klucz obcy: `TEAM_ID` → `teams(ID)`
+- Klucz obcy: `PLAYER_ON_ID` → `players(ID)`
+- Klucz obcy: `PLAYER_OFF_ID` → `players(ID)`
+- **Indeks:** `(MATCH_ID, TEAM_ID)` — odczyt zmian meczu i drużyny
+- **Indeks:** `(TEAM_ID)` — klucz obcy drużyny
+- **Indeks:** `(PLAYER_ON_ID)` — klucz obcy zawodnika wchodzącego
+- **Indeks:** `(PLAYER_OFF_ID)` — klucz obcy zawodnika schodzącego
+
+**Sposób generowania danych do tabeli:**
+
+Dane pobierane z internetu (skład meczu z Flashscore).
 
 ---
 

@@ -164,6 +164,18 @@ _TABLE_SPECS: tuple[TableSpec, ...] = (
         SyncKind.WINDOW_CHILD,
         match_fk="match_id"),
     TableSpec(
+        "football_match_lineups",
+        SyncKind.WINDOW_CHILD,
+        match_fk="match_id"),
+    TableSpec(
+        "football_match_lineup_players",
+        SyncKind.WINDOW_CHILD,
+        match_fk="match_id"),
+    TableSpec(
+        "football_match_substitutions",
+        SyncKind.WINDOW_CHILD,
+        match_fk="match_id"),
+    TableSpec(
         "player_props_lines", SyncKind.WINDOW_CHILD, match_fk="match_id"),
     TableSpec("predictions", SyncKind.WINDOW_CHILD, match_fk="match_id"),
     TableSpec(
