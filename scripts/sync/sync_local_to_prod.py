@@ -106,6 +106,7 @@ _TABLE_SPECS: tuple[TableSpec, ...] = (
     TableSpec("football_point_adjustments", SyncKind.DICTIONARY),
     TableSpec("division_teams", SyncKind.DICTIONARY),
     TableSpec("players", SyncKind.DICTIONARY),
+    TableSpec("football_player_name_aliases", SyncKind.DICTIONARY),
     TableSpec("bookmakers", SyncKind.DICTIONARY),
     TableSpec("events", SyncKind.DICTIONARY),
     TableSpec("event_families", SyncKind.DICTIONARY),
@@ -150,6 +151,10 @@ _TABLE_SPECS: tuple[TableSpec, ...] = (
         match_fk="match_id"),
     TableSpec(
         "football_player_stats", SyncKind.WINDOW_CHILD, match_fk="match_id"),
+    TableSpec(
+        "football_player_flash_unmatched",
+        SyncKind.WINDOW_CHILD,
+        match_fk="match_id"),
     TableSpec(
         "football_special_round_add",
         SyncKind.WINDOW_CHILD,
