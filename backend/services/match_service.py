@@ -28,6 +28,7 @@ from backend.services.season_tournament import date_window_is_empty
 from backend.services.season_tournament import intersect_date_bounds
 from backend.services.season_tournament import resolve_tournament_window
 from backend.sports.basketball.lineups import map_basketball_lineups
+from backend.sports.football.lineups import map_football_lineups
 from backend.sports.football.match_period import FootballMatchPeriod
 from backend.sports.football.match_stats import map_football_half_stats
 from backend.sports.hockey.boxscore import map_hockey_boxscore
@@ -858,7 +859,8 @@ def get_match_details(
                 "hockey_prediction_stage",
                 "hockey_schedule_context",
                 "hockey_player_predictions",
-                "basketball_lineups")
+                "basketball_lineups",
+                "football_lineups")
         },
         "model_assessments": _safe_fetch_match_assessments(match_id)
     }
@@ -899,10 +901,21 @@ def _match_detail_sport_fields(
             summary["home_team"]["name"],
             away_team_id,
             summary["away_team"]["name"])
+    football_lineups = None
+    if sport_id == FOOTBALL_SPORT_ID:
+        lineup_frame = match_repository.fetch_football_match_lineups(
+            match_id)
+        football_lineups = map_football_lineups(
+            lineup_frame,
+            home_team_id,
+            summary["home_team"]["name"],
+            away_team_id,
+            summary["away_team"]["name"])
     return {
         "hockey_score_charts": _hockey_score_charts(sport_id, match_id),
         "stats": football_stats,
         "stats_by_period": stats_by_period,
         "basketball_lineups": basketball_lineups,
+        "football_lineups": football_lineups,
         **hockey
     }

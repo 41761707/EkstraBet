@@ -290,6 +290,7 @@ function makeMatchDetails(
     hockey_events: null,
     hockey_score_charts: [],
     basketball_lineups: null,
+    football_lineups: null,
     model_assessments: [],
     ...overrides,
   };
