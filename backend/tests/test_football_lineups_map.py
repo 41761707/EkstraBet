@@ -32,6 +32,8 @@ def _player_row(
     minute_on: object = None,
     minute_off: object = None,
     replaced_player_id: object = None,
+    flash_id: object = "flash-1",
+    replaced_flash_id: object = None,
     position: object = "MID",
     minutes_played: object = 90) -> dict[str, object]:
     """Build one lineup row as returned by the repository query."""
@@ -44,6 +46,7 @@ def _player_row(
     return {
         "player_id": player_id,
         "player_name": player_name,
+        "flash_id": flash_id,
         "flash_name": player_name,
         "team_id": team_id,
         "team_name": team_name,
@@ -56,6 +59,7 @@ def _player_row(
         "minute_on": minute_on,
         "minute_off": minute_off,
         "replaced_player_id": replaced_player_id,
+        "replaced_flash_id": replaced_flash_id,
         "position": position,
         "minutes_played": minutes_played
     }
@@ -95,6 +99,8 @@ class TestMapFootballLineups(unittest.TestCase):
                 came_on=1,
                 minute_on=76,
                 replaced_player_id=103,
+                flash_id="on-76",
+                replaced_flash_id="off-76",
                 position="FW",
                 minutes_played=14),
             _player_row(
@@ -127,6 +133,8 @@ class TestMapFootballLineups(unittest.TestCase):
         self.assertTrue(bench_player["came_on"])
         self.assertEqual(bench_player["minute_on"], 76)
         self.assertEqual(bench_player["replaced_player_id"], 103)
+        self.assertEqual(bench_player["flash_id"], "on-76")
+        self.assertEqual(bench_player["replaced_flash_id"], "off-76")
         self.assertEqual(bench_player["minutes_played"], 14)
         self.assertEqual(away["formation"], "5-4-1")
         self.assertEqual(away["starters"][0]["player_id"], 201)

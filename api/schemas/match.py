@@ -572,6 +572,9 @@ class FootballLineupPlayer(BaseModel):
         None,
         description="Matched player ID, or null when unmatched")
     player_name: str = Field(..., description="Player display name")
+    flash_id: str | None = Field(
+        None,
+        description="Flashscore player ID from the stored lineup")
     shirt_number: int | None = Field(None, description="Shirt number")
     is_starter: bool = Field(
         ...,
@@ -594,6 +597,9 @@ class FootballLineupPlayer(BaseModel):
     replaced_player_id: int | None = Field(
         None,
         description="Player replaced when this player came on")
+    replaced_flash_id: str | None = Field(
+        None,
+        description="Flashscore ID of the player replaced on entry")
     position: str | None = Field(
         None,
         description="Boxscore position code copied onto the lineup")

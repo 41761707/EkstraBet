@@ -9,6 +9,7 @@ import {
 import type { FootballMatchCard } from "@/components/matches/matchCardModel";
 import {
   BASKETBALL_SPORT_ID,
+  FOOTBALL_SPORT_ID,
   HOCKEY_SPORT_ID,
   type FootballMatchPeriod,
   type MatchDetails,
@@ -41,6 +42,7 @@ function visibleMatchTabs(
       id: "lineups",
       label: "Składy",
       visible:
+        match.sport_id === FOOTBALL_SPORT_ID ||
         match.sport_id === HOCKEY_SPORT_ID ||
         match.sport_id === BASKETBALL_SPORT_ID,
     },

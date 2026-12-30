@@ -748,6 +748,7 @@ def fetch_football_match_lineups(match_id: int) -> pd.DataFrame:
         SELECT
             fmlp.player_id,
             COALESCE(p.common_name, fmlp.flash_name) AS player_name,
+            fmlp.flash_id,
             fmlp.flash_name,
             fmlp.team_id,
             t.name AS team_name,
@@ -760,6 +761,7 @@ def fetch_football_match_lineups(match_id: int) -> pd.DataFrame:
             fmlp.minute_on,
             fmlp.minute_off,
             fmlp.replaced_player_id,
+            fmlp.replaced_flash_id,
             fmlp.position,
             fmlp.minutes_played
         FROM football_match_lineup_players fmlp

@@ -58,6 +58,7 @@ def _lineup_frame() -> pd.DataFrame:
     return pd.DataFrame([{
         "player_id": 101,
         "player_name": "Franty",
+        "flash_id": "gk-home",
         "flash_name": "Franty",
         "team_id": 9,
         "team_name": "Piast Gliwice",
@@ -70,11 +71,13 @@ def _lineup_frame() -> pd.DataFrame:
         "minute_on": None,
         "minute_off": None,
         "replaced_player_id": None,
+        "replaced_flash_id": None,
         "position": "GK",
         "minutes_played": 90
     }, {
         "player_id": None,
         "player_name": "Wozniak A.",
+        "flash_id": "bench-away",
         "flash_name": "Wozniak A.",
         "team_id": 8,
         "team_name": "Zaglebie Lubin",
@@ -87,6 +90,7 @@ def _lineup_frame() -> pd.DataFrame:
         "minute_on": None,
         "minute_off": None,
         "replaced_player_id": None,
+        "replaced_flash_id": None,
         "position": None,
         "minutes_played": None
     }])

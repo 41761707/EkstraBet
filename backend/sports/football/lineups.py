@@ -45,6 +45,7 @@ def _map_player_row(row: pd.Series) -> dict[str, Any]:
     return {
         "player_id": _optional_int(row.get("player_id")),
         "player_name": _player_name(row),
+        "flash_id": _optional_str(row.get("flash_id")),
         "shirt_number": _optional_int(row.get("shirt_number")),
         "is_starter": _flag(row.get("is_starter")),
         "line_index": _optional_int(row.get("line_index")),
@@ -53,6 +54,7 @@ def _map_player_row(row: pd.Series) -> dict[str, Any]:
         "minute_on": _optional_int(row.get("minute_on")),
         "minute_off": _optional_int(row.get("minute_off")),
         "replaced_player_id": _optional_int(row.get("replaced_player_id")),
+        "replaced_flash_id": _optional_str(row.get("replaced_flash_id")),
         "position": _optional_str(row.get("position")),
         "minutes_played": _optional_int(row.get("minutes_played"))
     }

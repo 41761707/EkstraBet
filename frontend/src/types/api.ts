@@ -1011,6 +1011,7 @@ export interface BasketballMatchLineups {
 export interface FootballLineupPlayer {
   player_id: number | null;
   player_name: string;
+  flash_id: string | null;
   shirt_number: number | null;
   is_starter: boolean;
   line_index: number | null;
@@ -1019,6 +1020,7 @@ export interface FootballLineupPlayer {
   minute_on: number | null;
   minute_off: number | null;
   replaced_player_id: number | null;
+  replaced_flash_id: string | null;
   position: string | null;
   minutes_played: number | null;
 }
