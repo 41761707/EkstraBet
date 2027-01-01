@@ -565,6 +565,72 @@ class BasketballMatchLineups(BaseModel):
     away: BasketballTeamLineup = Field(..., description="Away team lineup")
 
 
+class FootballLineupPlayer(BaseModel):
+    """Single player in a stored football match lineup."""
+
+    player_id: int | None = Field(
+        None,
+        description="Matched player ID, or null when unmatched")
+    player_name: str = Field(..., description="Player display name")
+    flash_id: str | None = Field(
+        None,
+        description="Flashscore player ID from the stored lineup")
+    shirt_number: int | None = Field(None, description="Shirt number")
+    is_starter: bool = Field(
+        ...,
+        description="Whether the player started the match")
+    line_index: int | None = Field(
+        None,
+        description="Pitch row index, 0 is the goalkeeper")
+    slot_index: int | None = Field(
+        None,
+        description="Slot index inside the pitch row")
+    came_on: bool = Field(
+        ...,
+        description="Whether a bench player entered the match")
+    minute_on: int | None = Field(
+        None,
+        description="Minute the player came on")
+    minute_off: int | None = Field(
+        None,
+        description="Minute the player went off")
+    replaced_player_id: int | None = Field(
+        None,
+        description="Player replaced when this player came on")
+    replaced_flash_id: str | None = Field(
+        None,
+        description="Flashscore ID of the player replaced on entry")
+    position: str | None = Field(
+        None,
+        description="Boxscore position code copied onto the lineup")
+    minutes_played: int | None = Field(
+        None,
+        description="Minutes played copied from the boxscore")
+
+
+class FootballTeamLineup(BaseModel):
+    """Football lineup for one team."""
+
+    team_id: int = Field(..., description="Team ID")
+    team_name: str = Field(..., description="Team name")
+    formation: str | None = Field(
+        None,
+        description="Stored formation such as 4-4-2")
+    starters: list[FootballLineupPlayer] = Field(
+        ...,
+        description="Starting eleven ordered by pitch row and slot")
+    bench: list[FootballLineupPlayer] = Field(
+        ...,
+        description="Bench players ordered by shirt number")
+
+
+class FootballMatchLineups(BaseModel):
+    """Football match lineups for home and away teams."""
+
+    home: FootballTeamLineup = Field(..., description="Home team lineup")
+    away: FootballTeamLineup = Field(..., description="Away team lineup")
+
+
 PlayedBetterFinalAssessment = Literal[
     "HOME_PLAYED_BETTER",
     "DRAW",
@@ -844,6 +910,9 @@ class MatchDetails(BaseModel):
     basketball_lineups: BasketballMatchLineups | None = Field(
         None,
         description="Basketball match lineups grouped by team")
+    football_lineups: FootballMatchLineups | None = Field(
+        None,
+        description="Football match lineups grouped by team")
     model_assessments: list[MatchModelAssessment] = Field(
         default_factory=list,
         description="Post-match model assessments (e.g. PLAYED_BETTER)")

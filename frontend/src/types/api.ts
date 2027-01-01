@@ -1008,6 +1008,36 @@ export interface BasketballMatchLineups {
   away: BasketballTeamLineup;
 }
 
+export interface FootballLineupPlayer {
+  player_id: number | null;
+  player_name: string;
+  flash_id: string | null;
+  shirt_number: number | null;
+  is_starter: boolean;
+  line_index: number | null;
+  slot_index: number | null;
+  came_on: boolean;
+  minute_on: number | null;
+  minute_off: number | null;
+  replaced_player_id: number | null;
+  replaced_flash_id: string | null;
+  position: string | null;
+  minutes_played: number | null;
+}
+
+export interface FootballTeamLineup {
+  team_id: number;
+  team_name: string;
+  formation: string | null;
+  starters: FootballLineupPlayer[];
+  bench: FootballLineupPlayer[];
+}
+
+export interface FootballMatchLineups {
+  home: FootballTeamLineup;
+  away: FootballTeamLineup;
+}
+
 export type PlayedBetterFinalAssessment =
   | "HOME_PLAYED_BETTER"
   | "DRAW"
@@ -1083,6 +1113,7 @@ export interface MatchDetails {
   hockey_player_predictions: HockeyPlayerPredictions | null;
   hockey_events: HockeyMatchEvent[] | null;
   basketball_lineups: BasketballMatchLineups | null;
+  football_lineups: FootballMatchLineups | null;
   model_assessments: MatchModelAssessment[];
 }
 

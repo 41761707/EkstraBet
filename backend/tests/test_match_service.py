@@ -31,6 +31,12 @@ class TestMatchService(unittest.TestCase):
             return_value=pd.DataFrame())
         self.addCleanup(half_stats_patcher.stop)
         self.fetch_half_stats = half_stats_patcher.start()
+        football_lineups_patcher = patch(
+            "backend.services.match_service.match_repository"
+            ".fetch_football_match_lineups",
+            return_value=pd.DataFrame())
+        self.addCleanup(football_lineups_patcher.stop)
+        self.fetch_football_lineups = football_lineups_patcher.start()
 
     def _sample_match_frame(self) -> pd.DataFrame:
         return pd.DataFrame([{

@@ -105,6 +105,7 @@ export function normalizeMatchDetails(payload: MatchDetails): MatchDetails {
     hockey_events: payload.hockey_events ?? null,
     hockey_game_rating: payload.hockey_game_rating ?? null,
     basketball_lineups: payload.basketball_lineups ?? null,
+    football_lineups: payload.football_lineups ?? null,
     model_assessments: payload.model_assessments ?? [],
   };
 }

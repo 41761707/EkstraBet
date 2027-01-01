@@ -1,6 +1,6 @@
 # OFICJALNA DOKUMENTACJA BAZODANOWA
 
-###### Ostatnia data modyfikacji: 26.12.2026
+###### Ostatnia data modyfikacji: 29.12.2026
 
 ## Opis struktury bazy
 
@@ -30,6 +30,11 @@ Diagram relacji: [`db_erd.mermaid`](db_erd.mermaid).
 - [EVENTS](#events) (Typy zakładów)
 - [FINAL_PREDICTIONS](#final_predictions) (Wskaźniki predykcji ostatecznych)
 - [FOOTBALL_MATCH_HALF_STATS](#football_match_half_stats) (Statystyki piłkarskie według części meczu)
+- [FOOTBALL_MATCH_LINEUP_PLAYERS](#football_match_lineup_players) (Zawodnicy składu meczowego w piłce nożnej)
+- [FOOTBALL_MATCH_LINEUPS](#football_match_lineups) (Formacja i źródło składu drużyny w meczu piłkarskim)
+- [FOOTBALL_MATCH_SUBSTITUTIONS](#football_match_substitutions) (Zmiany zawodników w meczu piłkarskim)
+- [FOOTBALL_PLAYER_FLASH_UNMATCHED](#football_player_flash_unmatched) (Kolejka niedopasowanych zawodników Flashscore)
+- [FOOTBALL_PLAYER_NAME_ALIASES](#football_player_name_aliases) (Ręczne aliasy nazw zawodników)
 - [FOOTBALL_PLAYER_STATS](#football_player_stats) (Boxscore meczowy w piłce nożnej)
 - [FOOTBALL_POINT_ADJUSTMENTS](#football_point_adjustments) (Korekty punktowe drużyn w lidze i sezonie)
 - [FOOTBALL_SPECIAL_ROUND_ADD](#football_special_round_add) (rundy specjalne w piłce - dodatkowe informacje (głównie chodzi o puchary))
@@ -740,32 +745,246 @@ Dane pobierane z internetu (**scrapper.py** oraz **update_scraper.py**).
 
 ---
 
+### FOOTBALL_MATCH_LINEUP_PLAYERS
+
+(Zawodnicy składu drużyny w rozegranym meczu piłkarskim)
+
+
+| POLE                 | DOMENA      | ZAKRES | UWAGI                                                                 | WARTOŚC DOMYŚLNA         |
+| -------------------- | ----------- | ------ | --------------------------------------------------------------------- | ------------------------ |
+| **ID**               | INT         | INT    | ID wiersza zawodnika w składzie meczu                                 | AUTOMATYCZNIE GENEROWANY |
+| *MATCH_ID*           | INT         | INT    | Klucz obcy, powiązanie z tabelą *matches*                             | NOT NULL                 |
+| *TEAM_ID*            | INT         | INT    | Klucz obcy, powiązanie z tabelą *teams*                               | NOT NULL                 |
+| *PLAYER_ID*          | INT         | INT    | Klucz obcy, powiązanie z tabelą *players*                             | NULL                     |
+| FLASH_ID             | VARCHAR(20) | STRING | ID zawodnika na Flashscore                                            | NULL                     |
+| FLASH_NAME           | VARCHAR(80) | STRING | Nazwa zawodnika z Flashscore                                          | NOT NULL                 |
+| SHIRT_NUMBER         | INT         | INT    | Numer na koszulce w tym meczu                                         | NULL                     |
+| IS_STARTER           | TINYINT     | {0,1}  | Czy zawodnik wyszedł w składzie wyjściowym (1 - tak, 0 - nie)         | NOT NULL                 |
+| IS_GOALKEEPER        | TINYINT     | {0,1}  | Czy zawodnik jest oznaczony jako bramkarz (1 - tak, 0 - nie)          | NOT NULL                 |
+| LINE_INDEX           | INT         | INT    | Numer rzędu formacji na boisku                                        | NULL                     |
+| SLOT_INDEX           | INT         | INT    | Numer miejsca w rzędzie formacji                                      | NULL                     |
+| CAME_ON              | TINYINT     | {0,1}  | Czy rezerwowy wszedł na boisko (1 - tak, 0 - nie)                     | NOT NULL                 |
+| MINUTE_ON            | INT         | INT    | Minuta wejścia na boisko                                              | NULL                     |
+| MINUTE_OFF           | INT         | INT    | Minuta zejścia z boiska                                               | NULL                     |
+| REPLACED_FLASH_ID    | VARCHAR(20) | STRING | ID Flashscore zawodnika, którego ten zawodnik zastąpił                | NULL                     |
+| *REPLACED_PLAYER_ID* | INT         | INT    | Klucz obcy, powiązanie z tabelą *players* dla zastąpionego zawodnika  | NULL                     |
+| POSITION             | VARCHAR(16) | STRING | Kod pozycji zawodnika w tym meczu                                     | NULL                     |
+| MINUTES_PLAYED       | INT         | INT    | Liczba minut rozegranych przez zawodnika w tym meczu                  | NULL                     |
+
+
+**Ograniczenia/Indeksy:**
+
+- Klucz główny: `ID`
+- Klucz obcy: `MATCH_ID` → `matches(ID)`
+- Klucz obcy: `TEAM_ID` → `teams(ID)`
+- Klucz obcy: `PLAYER_ID` → `players(ID)`
+- Klucz obcy: `REPLACED_PLAYER_ID` → `players(ID)`
+- **Unikalny indeks:** `(MATCH_ID, TEAM_ID, FLASH_NAME)` — jeden wiersz na nazwę Flashscore w meczu i drużynie
+- **Indeks:** `(MATCH_ID, IS_STARTER)` — odczyt składu wyjściowego meczu
+- **Indeks:** `(PLAYER_ID)` — odczyt występów zawodnika w składach
+- **Indeks:** `(TEAM_ID)` — klucz obcy drużyny
+- **Indeks:** `(REPLACED_PLAYER_ID)` — klucz obcy zastąpionego zawodnika
+
+**Sposób generowania danych do tabeli:**
+
+Dane pobierane z internetu (skład meczu z Flashscore).
+
+---
+
+### FOOTBALL_MATCH_LINEUPS
+
+(Formacja i źródło składu drużyny w meczu piłkarskim)
+
+
+| POLE        | DOMENA      | ZAKRES | UWAGI                                              | WARTOŚC DOMYŚLNA         |
+| ----------- | ----------- | ------ | -------------------------------------------------- | ------------------------ |
+| **ID**      | INT         | INT    | ID rekordu składu drużyny w meczu                  | AUTOMATYCZNIE GENEROWANY |
+| *MATCH_ID*  | INT         | INT    | Klucz obcy, powiązanie z tabelą *matches*          | NOT NULL                 |
+| *TEAM_ID*   | INT         | INT    | Klucz obcy, powiązanie z tabelą *teams*            | NOT NULL                 |
+| FORMATION   | VARCHAR(16) | STRING | Ustawienie drużyny w tym meczu                     | NULL                     |
+| SOURCE      | VARCHAR(16) | STRING | Źródło zapisu składu                               | NOT NULL                 |
+
+
+**Ograniczenia/Indeksy:**
+
+- Klucz główny: `ID`
+- Klucz obcy: `MATCH_ID` → `matches(ID)`
+- Klucz obcy: `TEAM_ID` → `teams(ID)`
+- **Unikalny indeks:** `(MATCH_ID, TEAM_ID)` — jeden skład na drużynę w meczu
+- **Indeks:** `(TEAM_ID)` — klucz obcy drużyny
+
+**Sposób generowania danych do tabeli:**
+
+Dane pobierane z internetu (skład meczu z Flashscore).
+
+---
+
+### FOOTBALL_MATCH_SUBSTITUTIONS
+
+(Zmiany zawodników w meczu piłkarskim)
+
+
+| POLE                  | DOMENA      | ZAKRES | UWAGI                                                              | WARTOŚC DOMYŚLNA         |
+| --------------------- | ----------- | ------ | ------------------------------------------------------------------ | ------------------------ |
+| **ID**                | INT         | INT    | ID zmiany w meczu                                                  | AUTOMATYCZNIE GENEROWANY |
+| *MATCH_ID*            | INT         | INT    | Klucz obcy, powiązanie z tabelą *matches*                          | NOT NULL                 |
+| *TEAM_ID*             | INT         | INT    | Klucz obcy, powiązanie z tabelą *teams*                            | NOT NULL                 |
+| MINUTE                | INT         | INT    | Minuta zmiany                                                      | NULL                     |
+| PLAYER_ON_FLASH_ID    | VARCHAR(20) | STRING | ID Flashscore zawodnika wchodzącego                                | NULL                     |
+| PLAYER_OFF_FLASH_ID   | VARCHAR(20) | STRING | ID Flashscore zawodnika schodzącego                                | NULL                     |
+| *PLAYER_ON_ID*        | INT         | INT    | Klucz obcy, powiązanie z tabelą *players* dla zawodnika wchodzącego | NULL                    |
+| *PLAYER_OFF_ID*       | INT         | INT    | Klucz obcy, powiązanie z tabelą *players* dla zawodnika schodzącego | NULL                    |
+
+
+**Ograniczenia/Indeksy:**
+
+- Klucz główny: `ID`
+- Klucz obcy: `MATCH_ID` → `matches(ID)`
+- Klucz obcy: `TEAM_ID` → `teams(ID)`
+- Klucz obcy: `PLAYER_ON_ID` → `players(ID)`
+- Klucz obcy: `PLAYER_OFF_ID` → `players(ID)`
+- **Indeks:** `(MATCH_ID, TEAM_ID)` — odczyt zmian meczu i drużyny
+- **Indeks:** `(TEAM_ID)` — klucz obcy drużyny
+- **Indeks:** `(PLAYER_ON_ID)` — klucz obcy zawodnika wchodzącego
+- **Indeks:** `(PLAYER_OFF_ID)` — klucz obcy zawodnika schodzącego
+
+**Sposób generowania danych do tabeli:**
+
+Dane pobierane z internetu (skład meczu z Flashscore).
+
+---
+
+### FOOTBALL_PLAYER_FLASH_UNMATCHED
+
+(Kolejka niedopasowanych zawodników Flashscore w meczu i drużynie)
+
+
+| POLE                   | DOMENA       | ZAKRES | UWAGI                                                                 | WARTOŚC DOMYŚLNA         |
+| ---------------------- | ------------ | ------ | --------------------------------------------------------------------- | ------------------------ |
+| **ID**                 | INT          | INT    | ID wiersza kolejki                                                    | AUTOMATYCZNIE GENEROWANY |
+| *MATCH_ID*             | INT          | INT    | Klucz obcy, powiązanie z tabelą *matches*                             | NOT NULL                 |
+| *TEAM_ID*              | INT          | INT    | Klucz obcy, powiązanie z tabelą *teams*                               | NOT NULL                 |
+| FLASH_NAME             | VARCHAR(80)  | STRING | Nazwa zawodnika z Flashscore                                          | NOT NULL                 |
+| FLASH_ID               | VARCHAR(20)  | STRING | ID zawodnika na Flashscore                                            | NULL                     |
+| SHIRT_NUMBER           | INT          | INT    | Numer na koszulce z meczu                                              | NULL                     |
+| POSITION               | VARCHAR(32)  | STRING | Pozycja albo kod pozycji z tego meczu                                 | NULL                     |
+| CANDIDATE_PLAYER_IDS   | VARCHAR(128) | STRING | Lista kandydatów `players.id` przy niejednoznacznym dopasowaniu       | NULL                     |
+| REASON                 | VARCHAR(64)  | STRING | Powód trafienia do kolejki                                            | NOT NULL                 |
+| *RESOLVED_PLAYER_ID*   | INT          | INT    | Klucz obcy, powiązanie z tabelą *players* po ręcznym przypisaniu      | NULL                     |
+| CREATED_AT             | TIMESTAMP    | DATETIME | Czas dodania wiersza do kolejki                                     | CURRENT_TIMESTAMP        |
+| FLASHSCORE_RATING      | FLOAT        | FLOAT  | Ocena zawodnika z Flashscore w tym meczu                             | NULL                     |
+| MINUTES_PLAYED         | INT          | INT    | Liczba minut rozegranych przez zawodnika w tym meczu                 | NULL                     |
+| XG                     | FLOAT        | FLOAT  | Expected goals zawodnika w tym meczu                                 | NULL                     |
+| XGOT                   | FLOAT        | FLOAT  | Expected goals on target zawodnika w tym meczu                       | NULL                     |
+| XA                     | FLOAT        | FLOAT  | Expected assists zawodnika w tym meczu                               | NULL                     |
+| TOUCHES                | INT          | INT    | Liczba kontaktów z piłką                                             | NULL                     |
+| TOUCHES_OPP_BOX        | INT          | INT    | Liczba kontaktów z piłką w polu karnym przeciwnika                   | NULL                     |
+| PASSES_ACCURATE        | INT          | INT    | Liczba celnych podań według Flashscore                               | NULL                     |
+| PASSES_ATTEMPTED       | INT          | INT    | Liczba podjętych podań według Flashscore                             | NULL                     |
+| KEY_PASSES             | INT          | INT    | Liczba kluczowych podań                                              | NULL                     |
+| BIG_CHANCES_CREATED    | INT          | INT    | Liczba stworzonych czystych sytuacji                                 | NULL                     |
+| BIG_CHANCES_MISSED     | INT          | INT    | Liczba niewykorzystanych czystych sytuacji                           | NULL                     |
+| DRIBBLES_WON           | INT          | INT    | Liczba udanych dryblingów                                            | NULL                     |
+| DRIBBLES_ATTEMPTED     | INT          | INT    | Liczba podjętych dryblingów                                          | NULL                     |
+| DUELS_WON              | INT          | INT    | Liczba wygranych pojedynków                                          | NULL                     |
+| DUELS_TOTAL            | INT          | INT    | Liczba wszystkich pojedynków                                         | NULL                     |
+| AERIAL_DUELS_WON       | INT          | INT    | Liczba wygranych pojedynków powietrznych                             | NULL                     |
+| AERIAL_DUELS_TOTAL     | INT          | INT    | Liczba wszystkich pojedynków powietrznych                            | NULL                     |
+| INTERCEPTIONS          | INT          | INT    | Liczba przechwytów                                                   | NULL                     |
+| CLEARANCES             | INT          | INT    | Liczba wybić                                                         | NULL                     |
+| GOALS_PREVENTED        | FLOAT        | FLOAT  | Gole zapobiegnięte przez bramkarza; wartość może być ujemna          | NULL                     |
+| XGOT_FACED             | FLOAT        | FLOAT  | Expected goals on target oddane na bramkarza                         | NULL                     |
+
+
+**Ograniczenia/Indeksy:**
+
+- Klucz główny: `ID`
+- Klucz obcy: `MATCH_ID` → `matches(ID)`
+- Klucz obcy: `TEAM_ID` → `teams(ID)`
+- Klucz obcy: `RESOLVED_PLAYER_ID` → `players(ID)`
+- **Unikalny indeks:** `(MATCH_ID, TEAM_ID, FLASH_NAME)` — jeden wiersz kolejki na nazwę Flashscore w meczu i drużynie
+- **Indeks:** `(MATCH_ID, TEAM_ID)` — odczyt kolejki meczu i drużyny
+
+**Sposób generowania danych do tabeli:**
+
+Dane wyliczane przez skrypt dopasowania zawodników Flashscore do boxscore Opta.
+
+---
+
+### FOOTBALL_PLAYER_NAME_ALIASES
+
+(Ręczne aliasy nazw zawodników do ponownego dopasowania)
+
+
+| POLE        | DOMENA      | ZAKRES | UWAGI                                              | WARTOŚC DOMYŚLNA         |
+| ----------- | ----------- | ------ | -------------------------------------------------- | ------------------------ |
+| **ID**      | INT         | INT    | ID aliasu                                          | AUTOMATYCZNIE GENEROWANY |
+| *PLAYER_ID* | INT         | INT    | Klucz obcy, powiązanie z tabelą *players*          | NOT NULL                 |
+| SOURCE      | VARCHAR(16) | STRING | Źródło aliasu                                      | NOT NULL                 |
+| ALIAS_KEY   | VARCHAR(80) | STRING | Znormalizowany klucz nazwy                         | NOT NULL                 |
+
+
+**Ograniczenia/Indeksy:**
+
+- Klucz główny: `ID`
+- Klucz obcy: `PLAYER_ID` → `players(ID)`
+- **Unikalny indeks:** `(SOURCE, ALIAS_KEY)` — jeden zawodnik na źródło i klucz aliasu
+
+**Sposób generowania danych do tabeli:**
+
+Dane dodawane ręcznie.
+
+---
+
 ### FOOTBALL_PLAYER_STATS
 
 (Boxscore meczowy w piłce nożnej)
 
 
-| POLE            | DOMENA | ZAKRES  | UWAGI                                                               | WARTOŚĆ DOMYŚLNA         |
-| --------------- | ------ | ------- | ------------------------------------------------------------------- | ------------------------ |
-| **ID**          | INT    | INT>0   | Klucz główny, automatycznie generowany                              | AUTOMATYCZNIE GENEROWANY |
-| *MATCH_ID*      | INT    | INT>0   | Klucz obcy, powiązanie z tabelą *matches*                           | NULL                     |
-| *PLAYER_ID*     | INT    | INT>0   | Klucz obcy, powiązanie z tabelą *players*                           | NULL                     |
-| *TEAM_ID*       | INT    | INT>0   | Klucz obcy, powiązanie z tabelą *teams*                             | NULL                     |
-| GOALS           | INT    | INT>0   | Liczba goli strzelonych przez zawodnika w meczu                     | -1                       |
-| ASSISTS         | INT    | INT>0   | Liczba asyst wykonanych przez zawodnika w meczu                     | -1                       |
-| RED_CARDS       | INT    | {0,1}   | Liczba czerwonych kartek otrzymanych przez zawodnika w meczu        | -1                       |
-| YELLOW_CARDS    | INT    | {0,1,2} | Liczba żółtych kartek otrzymanych przez zawodnika w meczu           | -1                       |
-| CORNERS_WON     | INT    | INT>0   | Liczba rzutów rożnych wygranych przez zawodnika                     | -1                       |
-| SHOTS           | INT    | INT>0   | Liczba strzałów oddanych przez zawodnika                            | -1                       |
-| SHOTS_ON_TARGET | INT    | INT>0   | Liczba strzałów na bramkę oddanych przez zawodnika                  | -1                       |
-| BLOCKED_SHOTS   | INT    | INT>0   | Liczba zablokowanych strzałów przez zawodnika                       | -1                       |
-| PASSES          | INT    | INT>0   | Liczba wszystkich podań wykonanych przez zawodnika                  | -1                       |
-| CROSSES         | INT    | INT>0   | Liczba wrzutek wykonanych przez zawodnika                           | -1                       |
-| TACKLES         | INT    | INT>0   | Liczba wślizgów wykonanych przez zawodnika                          | -1                       |
-| OFFSIDES        | INT    | INT>0   | Liczba sytuacji, w których zawodnik znalazł się na pozycji spalonej | -1                       |
-| FOULS_CONCEDED  | INT    | INT>0   | Liczba poprzełnionych fauli przez zawodnika                         | -1                       |
-| FOULS_WON       | INT    | INT>0   | Liczba fauli popełnionych na zawodniku                              | -1                       |
-| SAVES           | INT    | INT>0   | Liczba obronionych strzałów (dotyczy jedynie bramkarzy)             | -1                       |
+| POLE                 | DOMENA      | ZAKRES  | UWAGI                                                               | WARTOŚĆ DOMYŚLNA         |
+| -------------------- | ----------- | ------- | ------------------------------------------------------------------- | ------------------------ |
+| **ID**               | INT         | INT>0   | Klucz główny, automatycznie generowany                              | AUTOMATYCZNIE GENEROWANY |
+| *MATCH_ID*           | INT         | INT>0   | Klucz obcy, powiązanie z tabelą *matches*                           | NULL                     |
+| *PLAYER_ID*          | INT         | INT>0   | Klucz obcy, powiązanie z tabelą *players*                           | NULL                     |
+| *TEAM_ID*            | INT         | INT>0   | Klucz obcy, powiązanie z tabelą *teams*                             | NULL                     |
+| GOALS                | INT         | INT>0   | Liczba goli strzelonych przez zawodnika w meczu                     | -1                       |
+| ASSISTS              | INT         | INT>0   | Liczba asyst wykonanych przez zawodnika w meczu                     | -1                       |
+| RED_CARDS            | INT         | {0,1}   | Liczba czerwonych kartek otrzymanych przez zawodnika w meczu        | -1                       |
+| YELLOW_CARDS         | INT         | {0,1,2} | Liczba żółtych kartek otrzymanych przez zawodnika w meczu           | -1                       |
+| CORNERS_WON          | INT         | INT>0   | Liczba rzutów rożnych wygranych przez zawodnika                     | -1                       |
+| SHOTS                | INT         | INT>0   | Liczba strzałów oddanych przez zawodnika                            | -1                       |
+| SHOTS_ON_TARGET      | INT         | INT>0   | Liczba strzałów na bramkę oddanych przez zawodnika                  | -1                       |
+| BLOCKED_SHOTS        | INT         | INT>0   | Liczba zablokowanych strzałów przez zawodnika                       | -1                       |
+| PASSES               | INT         | INT>0   | Liczba wszystkich podań wykonanych przez zawodnika                  | -1                       |
+| CROSSES              | INT         | INT>0   | Liczba wrzutek wykonanych przez zawodnika                           | -1                       |
+| TACKLES              | INT         | INT>0   | Liczba wślizgów wykonanych przez zawodnika                          | -1                       |
+| OFFSIDES             | INT         | INT>0   | Liczba sytuacji, w których zawodnik znalazł się na pozycji spalonej | -1                       |
+| FOULS_CONCEDED       | INT         | INT>0   | Liczba poprzełnionych fauli przez zawodnika                         | -1                       |
+| FOULS_WON            | INT         | INT>0   | Liczba fauli popełnionych na zawodniku                              | -1                       |
+| SAVES                | INT         | INT>0   | Liczba obronionych strzałów (dotyczy jedynie bramkarzy)             | -1                       |
+| FLASHSCORE_RATING    | FLOAT       | FLOAT   | Ocena zawodnika z Flashscore w tym meczu                           | NULL                     |
+| MINUTES_PLAYED       | INT         | INT     | Liczba minut rozegranych przez zawodnika w tym meczu               | NULL                     |
+| POSITION             | VARCHAR(16) | STRING  | Kod pozycji zawodnika w tym meczu                                  | NULL                     |
+| XG                   | FLOAT       | FLOAT   | Expected goals zawodnika w tym meczu                               | NULL                     |
+| XGOT                 | FLOAT       | FLOAT   | Expected goals on target zawodnika w tym meczu                     | NULL                     |
+| XA                   | FLOAT       | FLOAT   | Expected assists zawodnika w tym meczu                             | NULL                     |
+| TOUCHES              | INT         | INT     | Liczba kontaktów z piłką                                           | NULL                     |
+| TOUCHES_OPP_BOX      | INT         | INT     | Liczba kontaktów z piłką w polu karnym przeciwnika                 | NULL                     |
+| PASSES_ACCURATE      | INT         | INT     | Liczba celnych podań według Flashscore                             | NULL                     |
+| PASSES_ATTEMPTED     | INT         | INT     | Liczba podjętych podań według Flashscore                           | NULL                     |
+| KEY_PASSES           | INT         | INT     | Liczba kluczowych podań                                            | NULL                     |
+| BIG_CHANCES_CREATED  | INT         | INT     | Liczba stworzonych czystych sytuacji                               | NULL                     |
+| BIG_CHANCES_MISSED   | INT         | INT     | Liczba niewykorzystanych czystych sytuacji                         | NULL                     |
+| DRIBBLES_WON         | INT         | INT     | Liczba udanych dryblingów                                          | NULL                     |
+| DRIBBLES_ATTEMPTED   | INT         | INT     | Liczba podjętych dryblingów                                        | NULL                     |
+| DUELS_WON            | INT         | INT     | Liczba wygranych pojedynków                                        | NULL                     |
+| DUELS_TOTAL          | INT         | INT     | Liczba wszystkich pojedynków                                       | NULL                     |
+| AERIAL_DUELS_WON     | INT         | INT     | Liczba wygranych pojedynków powietrznych                           | NULL                     |
+| AERIAL_DUELS_TOTAL   | INT         | INT     | Liczba wszystkich pojedynków powietrznych                          | NULL                     |
+| INTERCEPTIONS        | INT         | INT     | Liczba przechwytów                                                 | NULL                     |
+| CLEARANCES           | INT         | INT     | Liczba wybić                                                       | NULL                     |
+| GOALS_PREVENTED      | FLOAT       | FLOAT   | Gole zapobiegnięte przez bramkarza; wartość może być ujemna        | NULL                     |
+| XGOT_FACED           | FLOAT       | FLOAT   | Expected goals on target oddane na bramkarza                       | NULL                     |
 
 
 **Ograniczenia/Indeksy:**
@@ -778,7 +997,7 @@ Dane pobierane z internetu (**scrapper.py** oraz **update_scraper.py**).
 
 **Sposób generowania danych do tabeli**:
 
-Dane do tabeli generowane są w ramach działania modułu **opta_scrapper.py**
+Dane pobierane z internetu (**opta_scrapper.py**); kolumny Flashscore uzupełniają **scrapper.py** i **update_scraper.py**.
 
 ---
 
@@ -1522,7 +1741,7 @@ Dane pobierane z internetu i uzupełniane przy dopasowaniu nazw zawodników do b
 | COMMON_NAME       | VARCHAR(60) | STRING            | Nazwisko +_ Pierwsza litera imienia zawodnika (jeśli są powtórki - istnieją wyjątki, które ciężko umieścić w tabeli - należy sprawdzić samemu w źródłach) | NULL                     |
 | POSITION          | VARCHAR(5)  | {G, D, LW, C, RW} | Pozycja zawodnika na lodzie (G - bramkarz, D - obrońca, LW - lewy skrzydłowy, C - środkowy, RW - prawy skrzydłowy)                                        | NULL                     |
 | EXTERNAL_ID       | VARCHAR(20) | STRING            | ID zawodnika w NHL API                                                                                                                                    | NULL                     |
-| EXTERNAL_FLASH_ID | VARCHAR(20) | STRING            | ID zawodnika na flashscorze                                                                                                                               | NULL                     |
+| EXTERNAL_FLASH_ID | VARCHAR(20) | STRING            | ID zawodnika na Flashscore; zapis przy jednym kandydacie w meczu i drużynie                                                                              | NULL                     |
 | ACTIVE            | INT         | {0, 1}            | Flaga, czy gracz jest aktywny (0 - nie, 1 - tak)                                                                                                          | 1                        |
 
 

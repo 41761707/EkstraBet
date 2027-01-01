@@ -714,6 +714,40 @@ kopiowania `id` kuponu. `--username agent-single` i
 Trzy konta i ich bankrolle muszą już być na produkcji. Kierunek jest
 jeden: lokal do produkcji.
 
+## Starting XI piłkarski (wejście przyszłego LINEUP_V2)
+
+EB-51 zapisuje historyczny skład rozegranego meczu piłkarskiego
+z Flashscore. Request HTTP tych tabel nie uzupełnia i nie woła
+Flashscore. `source` w `football_match_lineups` jest zawsze
+`post_match`. Przewidywane składy przed meczem tu nie wchodzą.
+
+Przyszły trening `LINEUP_V2` bierze jedenastkę z
+`football_match_lineup_players`:
+
+- `is_starter = 1`
+- `player_id IS NOT NULL`
+
+Cechą meczu jest wtedy skład, nie tożsamość klubu. Wiersz bez
+`player_id` zostaje w tabeli dla GUI i kolejki dopasowania, ale
+do treningu V2 nie wchodzi.
+
+Minuty i pozycję V2 czyta z `minutes_played` i `position` tego
+samego wiersza. Scraper kopiuje je z boxscore EB-50
+(`football_player_stats`). Gdy boxscore nie ma pozycji, a skład
+oznaczył bramkarza `(B)`, na składzie zostaje `GK`. Innej pozycji
+ze strony składów scraper nie zgaduje. `minute_on` i `minute_off`
+to minuta zmiany, nie pełny czas gry.
+
+Formacja (`football_match_lineups.formation`) zostaje wizualna,
+tak jak w LINEUP_V1: służy do rozmieszczenia slotów na boisku
+i nie jest cechą modelu.
+
+Ten projekt nie trenuje LINEUP_V2 i nie zmienia treningu
+LINEUP_V1. LINEUP_V1, opisany w planie lineup-aware, bierze
+uczestników meczu z `football_player_stats`, nie starting XI.
+
+Kolumny: [db_documentation/db_documentation.md](../db_documentation/db_documentation.md).
+
 ## Zasady importów
 
 **Może importować:** `backend.config`, `backend.database`, moduły w `models/pipeline/`.

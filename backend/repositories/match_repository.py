@@ -742,6 +742,47 @@ def fetch_match_player_stats(match_id: int) -> pd.DataFrame:
         return pd.read_sql(query, conn, params=(match_id,))
 
 
+def fetch_football_match_lineups(match_id: int) -> pd.DataFrame:
+    """Return stored football lineup rows for one match."""
+    query = """
+        SELECT
+            fmlp.player_id,
+            COALESCE(p.common_name, fmlp.flash_name) AS player_name,
+            fmlp.flash_id,
+            fmlp.flash_name,
+            fmlp.team_id,
+            t.name AS team_name,
+            fml.formation,
+            fmlp.shirt_number,
+            fmlp.is_starter,
+            fmlp.line_index,
+            fmlp.slot_index,
+            fmlp.came_on,
+            fmlp.minute_on,
+            fmlp.minute_off,
+            fmlp.replaced_player_id,
+            fmlp.replaced_flash_id,
+            fmlp.position,
+            fmlp.minutes_played
+        FROM football_match_lineup_players fmlp
+        LEFT JOIN football_match_lineups fml
+            ON fml.match_id = fmlp.match_id
+            AND fml.team_id = fmlp.team_id
+        JOIN teams t ON t.id = fmlp.team_id
+        LEFT JOIN players p ON p.id = fmlp.player_id
+        WHERE fmlp.match_id = %s
+        ORDER BY
+            fmlp.team_id,
+            fmlp.is_starter DESC,
+            fmlp.line_index,
+            fmlp.slot_index,
+            fmlp.shirt_number,
+            fmlp.flash_name
+    """
+    with get_db_connection() as conn:
+        return pd.read_sql(query, conn, params=(match_id,))
+
+
 def fetch_basketball_match_lineups(match_id: int) -> pd.DataFrame:
     """Return roster rows for one basketball match."""
     query = """
